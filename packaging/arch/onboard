@@ -76,7 +76,7 @@ case ${1:-} in
     cp "$build/src/icewine/packaging/arch/onboarding.lua" "$ICEWINE_ONBOARDING_DIR/onboard.lua"
     printf '%s\n' 'Starting the Icewine onboarding desktop. Keep Ctrl+Alt+F2 for recovery.'
     status=0
-    uwsm start -U run -g -1 -eD Icewine:Hyprland -N Icewine -- start-hyprland -- --config "$ICEWINE_ONBOARDING_DIR/onboard.lua" || status=$?
+    uwsm start -U run -g -1 -eD IcewineOnboarding:Icewine:Hyprland -N Icewine -- start-hyprland -- --config "$ICEWINE_ONBOARDING_DIR/onboard.lua" || status=$?
     if [ -f "$ICEWINE_ONBOARDING_DIR/exit-code" ]; then
         status=$(cat "$ICEWINE_ONBOARDING_DIR/exit-code")
         printf 'Onboarding ended before Apply (status %s); core packages/defaults remain. Inspect: journalctl --user -b\n' "$status"

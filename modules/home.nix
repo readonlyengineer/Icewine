@@ -146,8 +146,11 @@ let
   managerBackend = pkgs.writeShellApplication {
     name = "icewine-manage-backend";
     runtimeInputs = [ pkgs.python3 pkgs.xdg-utils wallpaperSelector quickshell ]
+      ++ lib.optionals cfg.desktop.enable [ pkgs.kitty manager ]
       ++ lib.optional cfg.screenshot pkgs.flatpak;
     text = ''
+      export ICEWINE_STARTUP_ENTRY=${../session/manager.desktop}
+      export ICEWINE_STARTUP_USER=${lib.escapeShellArg cfg.user}
       export ICEWINE_BINDINGS_FILE=${../hyprland/modules/Bindings.tsv}
       export ICEWINE_THEME_SCRIPT=${../scripts/theme}
       export ICEWINE_THEME_ASSETS=${../theme/assets}
@@ -216,6 +219,9 @@ in {
       ++ lib.optionals cfg.texteditor.enable editor.packages
       ++ lib.optional (cfg.desktop.enable && cfg.gamescope.enable) geforceNow;
     environment.etc."icewine/implementation".source = implementation;
+    environment.etc."xdg/autostart/icewine-manager.desktop" = lib.mkIf cfg.desktop.enable {
+      source = lib.mkDefault ../session/manager.desktop;
+    };
     environment.etc."icewine/nixpkgs-last-modified".text = "${toString icewineNixpkgsLastModified}\n";
     environment.sessionVariables = {
       ICEWINE_WIDGET_POLICY = builtins.toJSON cfg.widgets;

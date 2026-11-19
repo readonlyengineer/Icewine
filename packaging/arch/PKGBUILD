@@ -33,6 +33,7 @@ package_icewine() {
   install -d "$share/defaults/data/applications"
   install -Dm644 packaging/arch/icewine-yazi.desktop "$pkgdir/usr/share/applications/icewine-yazi.desktop"
   printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=uuctl' 'NoDisplay=true' 'Hidden=true' > "$share/defaults/data/applications/uuctl.desktop"
+  install -Dm644 session/manager.desktop "$share/manager.desktop"
   cp -r theme/assets "$share/theme"
   install -Dm644 theme/assets/flower-branch.png "$share/defaults/data/wallpapers/default.jpg"
   install -d "$share/quickshell"
@@ -99,7 +100,7 @@ package_icewine() {
 
 package_icewine-session() {
   pkgdesc='Optional Icewine Hyprland session integration'
-  depends=(icewine hyprland uwsm xdg-terminal-exec hyprshutdown hyprpolkitagent hypridle
+  depends=(icewine hyprland uwsm kitty xdg-terminal-exec hyprshutdown hyprpolkitagent hypridle
     xdg-desktop-portal-hyprland xdg-desktop-portal-gtk pam pambase polkit
     power-profiles-daemon pipewire wireplumber xdg-user-dirs)
   backup=(etc/pam.d/icewine)
@@ -112,6 +113,7 @@ package_icewine-session() {
   done
   printf 'export ICEWINE_THEME_IDS=%s\n' "$ids" >> "$pkgdir/usr/share/uwsm/env-icewine"
   install -Dm644 packaging/arch/icewine.desktop "$pkgdir/usr/share/wayland-sessions/icewine.desktop"
+  install -Dm644 session/manager.desktop "$pkgdir/etc/xdg/autostart/icewine-manager.desktop"
   install -Dm644 packaging/arch/autostart.desktop "$pkgdir/etc/xdg/autostart/icewine.desktop"
   install -Dm644 packaging/arch/icewine.pam "$pkgdir/etc/pam.d/icewine"
   install -Dm644 packaging/arch/portals.conf "$pkgdir/usr/share/xdg-desktop-portal/icewine-portals.conf"

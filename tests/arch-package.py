@@ -254,6 +254,8 @@ assert not (desktop / "usr/share/fish").exists()
 assert (session / "usr/share/wayland-sessions/icewine.desktop").is_file()
 assert (session / "etc/pam.d/icewine").read_text().splitlines()[1:] == [
     "auth include system-auth", "account include system-auth"]
+assert (session / "etc/xdg/autostart/icewine-manager.desktop").read_bytes() == (source / "session/manager.desktop").read_bytes()
+assert (desktop / "usr/share/icewine/manager.desktop").read_bytes() == (source / "session/manager.desktop").read_bytes()
 assert "OnlyShowIn=Icewine;" in (session / "etc/xdg/autostart/icewine.desktop").read_text()
 assert not list((session / "usr/lib/systemd/user").glob("*.wants"))
 mount = defaults / "config/yazi/plugins/mount.yazi"

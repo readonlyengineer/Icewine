@@ -90,6 +90,7 @@ in pkgs.stdenv.mkDerivation {
   # These copies are test inputs; leave the native /usr/bin/env shebangs in archives.
   patchShebangs icewine/packaging/arch/command icewine/packaging/arch/session
   python icewine/tests/bootstrap.py "$PWD/icewine"
+  python icewine/tests/startup.py "$PWD/icewine"
   python icewine/tests/onboarding-login.py "$PWD/icewine"
   python icewine/tests/handheld.py "$PWD/icewine"
   python icewine/tests/arch-package.py "$PWD/icewine" "$PWD/pkg/icewine" "$PWD/pkg/icewine-session" "$PWD/pkg/icewine-handheld" "$PWD/dependencies/pkg/icewine-controller-idle" "$PWD/pkg/icewine-login" "$PWD/hyprmon/pkg/icewine-hyprmon"

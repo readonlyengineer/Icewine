@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Icewine TUI
+OnlyShowIn=Icewine;Hyprland;
+Exec=icewine-manage-backend startup-launch
+Terminal=false

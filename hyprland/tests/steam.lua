@@ -2,12 +2,13 @@
 local launches, guide = 0, nil
 local radialOptions
 local touchpad = {}
-local baselineMaster, virtualKeyboard
+local baselineMaster, virtualKeyboard, skipDesktopChecks
 hl = {
 	monitor=function() end, env=function() end, window_rule=function() end,
 	device=function(config) virtualKeyboard = config end,
 	config=function(config)
 		if config.general then baselineMaster = config.master end
+		if config.misc then skipDesktopChecks = config.misc.disable_xdg_env_checks end
 		for key, value in pairs(config.input and config.input.touchpad or {}) do
 			touchpad[key] = value
 		end
@@ -23,7 +24,13 @@ hl = {
 	end,
 }
 package.loaded["icewine.modules.Layouts"] = { default = function() return "scrolling" end, autofullscreen = function(_, fallback) return fallback end }
-dofile("hyprland/modules/Baseline.lua")
+local getenv = os.getenv
+for _, desktop in ipairs({ "Icewine:Hyprland", "IcewineOnboarding:Icewine:Hyprland", "Hyprland" }) do
+	os.getenv = function(name) if name == "XDG_CURRENT_DESKTOP" then return desktop end; return getenv(name) end
+	dofile("hyprland/modules/Baseline.lua")
+	assert(skipDesktopChecks == (desktop ~= "Hyprland"), "Only owned Icewine sessions bypass desktop identity checks")
+end
+os.getenv = getenv
 assert(virtualKeyboard and virtualKeyboard.name == "hl-virtual-keyboard-wtype"
 	and virtualKeyboard.release_pressed_on_close == true and virtualKeyboard.share_states == 0,
 	"wtype must release keys on close and keep synthetic modifier state separate")

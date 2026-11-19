@@ -105,6 +105,7 @@ parser.add_argument("--warnings-only", action="store_true", help="check Review w
 parser.add_argument("--onboarding-only", action="store_true", help="check session stage, full settings, monitor handoff and optional wallpaper picker")
 parser.add_argument("--utilities-only", action="store_true", help="check Utilities columns, focus, actions and resize in ordinary/onboarding modes")
 parser.add_argument("--spacing-only", action="store_true", help="check page geometry, wrapping and action placement with synthetic data")
+parser.add_argument("--startup-only", action="store_true", help="check inline startup controls, persistence requests, ownership and resize")
 parser.add_argument("--defaults-only", action="store_true", help="check Default Apps layout, chooser and persistence requests")
 options = parser.parse_args()
 if options.frames_only and not options.export_frames: parser.error("--frames-only requires --export-frames")
@@ -125,6 +126,14 @@ elif sys.argv[1:] == ["appearance-state"]:
  print(os.environ["TUI_APPEARANCE_WIRE"] or (response+" unknown=false" if os.environ["TUI_REFRESH_BAD"]=="1" and saved["theme"]!="tokyo-night" else response))
 elif sys.argv[1:2] == ["theme-preview"]:
  print("primary=bd93f9 foreground=f8f8f2 background=282a36 muted=6272a4 secondary=50fa7b tertiary=ff79c6" if sys.argv[2] == "dracula" else "primary=89b4fa foreground=cdd6f4 background=1e1e2e muted=a6adc8 secondary=a6e3a1 tertiary=cba6f7")
+elif sys.argv[1:] == ["startup-state"]:
+ with open(os.environ["TUI_DEFAULT_APPS"]+".startup") as stream: saved=json.load(stream)
+ for identifier,name,enabled,readonly in saved:
+  print('b'*64,identifier.encode().hex(),name.encode().hex(),str(enabled).lower(),str(readonly).lower(),sep='\t')
+elif sys.argv[1:2] == ["startup-toggle"]:
+ with open(os.environ["TUI_DEFAULT_APPS"]+".startup") as stream: saved=json.load(stream)
+ row=next(row for row in saved if row[0]==sys.argv[3]); assert not row[3]; row[2]=not row[2]
+ with open(os.environ["TUI_DEFAULT_APPS"]+".startup",'w') as stream: json.dump(saved,stream)
 elif sys.argv[1:] == ["default-apps-state"]:
  with open(os.environ["TUI_DEFAULT_APPS"]) as stream: saved=json.load(stream)
  mixed=[isinstance(value,list) and len(set(value))>1 for value in saved]
@@ -215,7 +224,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
 ''')
         executable.chmod(0o755)
     log = root / "calls"
-    def run(keys, state, valid=True, policy=False, pick="", pick_exit=0, hyprmon_exit=0, auth=False, command_fail=False, delivery_fail=False, size=(24, 100), path=None, widgets=None, widget_policy="", widget_supported=True, widget_fail=False, capture="run", layout="scrolling", confirm=True, apply_exit=0, bootstrap=False, onboard=False, reboot=False, in_session=True, archives=None, revision="a"*40, file_state="theme=false transparency=false wallpaper=false monitors=false layout=false", widget_linked=False, appearance_wire="", refresh_bad=False, resize_steps=(), widget_owners=None, hotkeys=None, hotkey_readonly=False, hotkey_error="", default_apps=None, default_readonly=(), default_error="", default_empty=False, default_many=False, missing_session=(), review_keys=None):
+    def run(keys, state, valid=True, policy=False, pick="", pick_exit=0, hyprmon_exit=0, auth=False, command_fail=False, delivery_fail=False, size=(24, 100), path=None, widgets=None, widget_policy="", widget_supported=True, widget_fail=False, capture="run", layout="scrolling", confirm=True, apply_exit=0, bootstrap=False, onboard=False, reboot=False, in_session=True, archives=None, revision="a"*40, file_state="theme=false transparency=false wallpaper=false monitors=false layout=false", widget_linked=False, appearance_wire="", refresh_bad=False, resize_steps=(), widget_owners=None, hotkeys=None, hotkey_readonly=False, hotkey_error="", default_apps=None, default_readonly=(), default_error="", default_empty=False, default_many=False, startup_apps=None, missing_session=(), review_keys=None):
         global last_output, last_frames, last_widget_calls, all_last_calls, capture_number
         log.unlink(missing_ok=True)
         tool_log.write_text("")  # A run may legitimately invoke no external tools.
@@ -231,6 +240,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
         hotkey_state = root / "hotkeys-state"
         hotkey_state.write_text(json.dumps({row[0]: row[3] for row in hotkey_rows} | (hotkeys or {})))
         defaults_state = root / "default-apps-state"
+        Path(str(defaults_state)+".startup").write_text(json.dumps(startup_apps if startup_apps is not None else [["icewine-manager.desktop","Icewine TUI",True,False],["app.desktop","Example app",False,False],["policy.desktop","Host startup",True,True]]))
         defaults_state.write_text(json.dumps(default_apps if default_apps is not None else ["LibreWolf","Kitty","Yazi","Neovim","LibreWolf","imv","VLC","VLC"]))
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
@@ -395,7 +405,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
         all_calls = [json.loads(line) for line in log.read_text().splitlines()]
         all_last_calls = all_calls
         last_widget_calls = [call for call in all_calls if call[0].startswith("widgets-")]
-        return [call for call in all_calls if not call[0].startswith(("widgets-", "hotkeys-", "default-apps-")) and call[0] not in ("appearance-state","theme-preview","widget-icons")]
+        return [call for call in all_calls if not call[0].startswith(("widgets-", "hotkeys-", "default-apps-", "startup-")) and call[0] not in ("appearance-state","theme-preview","widget-icons")]
     ids = ("desktop", "terminal", "filemanager", "steam", "gamescope", "handheld", "login", "shellExtras", "texteditor", "screenshot", "media")
     def state(readonly=False, **selected):
         # Deliberately shuffle fields: identity must not depend on wire order.
@@ -854,8 +864,8 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
             assert browser_col == 24 + max(0, size[1] - 86) // 2, (size, frame)
             for index, label in enumerate(("Browser","Terminal","File manager","Text files","PDFs","Images","Videos","Audio")):
                 row, line = option(frame, label)
-                assert row == browser_row + index*2 and line[browser_col:].startswith(label), (size, frame)
-            assert abs((browser_row - 4) - (size[0] - 4 - (browser_row + 14))) <= 1, frame
+                assert row == browser_row + index and line[browser_col:].startswith(label), (size, frame)
+            assert browser_row == 5 and "Association defaults" in frame[4], frame
             assert "LibreWolf" in browser_line and "Default (browser)" in option(frame, "PDFs")[1]
             assert 'Tab: Switch pane   Esc: Close' in frame[-2]
             assert not changes()
@@ -897,7 +907,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
             assert 'Choose a browser first.' in frame_for('Default Apps')[-4]
             run(opening+enter+esc*2, state(), size=size, default_apps=['']*8, default_empty=True, capture="default-empty")
             assert 'No installed applications found.' in '\n'.join(frame_for('Default Apps / Browser'))
-            run(opening+enter+esc*2, state(), size=size, default_readonly=(0,2,3,4,5,6,7), capture="default-readonly")
+            run(opening+down+enter+esc*2, state(), size=size, default_readonly=(0,2,3,4,5,6,7), capture="default-readonly")
             assert all_last_calls.count(["default-apps-init"]) == 1
             assert all_last_calls.index(["default-apps-init"]) < all_last_calls.index(["default-apps-state"])
             assert 'Default Apps / Terminal' in last_output.decode()
@@ -921,6 +931,41 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
         assert not changes()
         print('PASS: Default Apps geometry, eight choosers, explicit use/cancel, PDF, missing/readonly/error states and mouse/focus')
 
+    def test_startup_page():
+        for size in ((24,80), (30,100), (36,120)):
+            for onboard in (False, True):
+                opening=down*2+tab
+                run(opening+down*8+enter+esc, state(), size=size, onboard=onboard, capture="startup-remove")
+                assert [call for call in all_last_calls if call[0]=='startup-toggle'] == [['startup-toggle','b'*64,'icewine-manager.desktop']]
+                assert any('[ ] Icewine TUI' in frame.decode() for frame in last_frames)
+                assert any('Startup applications' in frame.decode() for frame in last_frames)
+                assert any('Enter: toggle for next login (native conditions apply)' in frame.decode() for frame in last_frames)
+                run(opening+down*9+enter+enter+esc, state(), size=size, onboard=onboard, capture="startup-add-remove")
+                assert len([call for call in all_last_calls if call[0]=='startup-toggle'])==2
+                run(opening+down*10+enter+esc, state(), size=size, onboard=onboard, capture="startup-readonly-activation")
+                assert not [call for call in all_last_calls if call[0]=='startup-toggle']
+                run(opening, state(), size=size, onboard=onboard,
+                    resize_steps=(((23,79),b""),(size,down*8+enter+esc)), capture="startup-resize")
+                assert [call for call in all_last_calls if call[0]=='startup-toggle']
+        # Read-only rows remain navigable after the final editable row, including
+        # a page with no editable associations or startup applications at all.
+        for all_readonly in (False, True):
+            entries = [["icewine-manager.desktop", "Icewine TUI", True, all_readonly]] + [
+                [f"host-{index:02d}.desktop", f"Trailing host {index:02d}" + (' with an unusually long application name' * 2 if index == 20 else ''), True, True] for index in range(1,21)]
+            for movement, label in ((down, "keyboard"), (b"\x1b[<65;26;17M", "wheel")):
+                run(opening+movement*28+enter+b" "+right+esc, state(), size=(24,80),
+                    startup_apps=entries, default_readonly=tuple(range(8)) if all_readonly else (),
+                    capture=f"startup-overflow-{label}-{all_readonly}")
+                assert any('Trailing host 20' in line and '… - Read Only' in line
+                           for frame in last_frames for line in frame.decode().splitlines())
+                assert not [call for call in all_last_calls if call[0] in ('startup-toggle','default-apps-apply')]
+        run(click(5,9)+click(26,17)+esc, state(), size=(24,80), capture="startup-mouse")
+        assert [call for call in all_last_calls if call[0]=='startup-toggle'] == [['startup-toggle','b'*64,'icewine-manager.desktop']]
+        print('PASS: inline startup sections, keyboard/mouse toggles, read-only rows, ordinary/onboarding sizes and minimum-size recovery')
+
+    if options.startup_only:
+        test_startup_page()
+        sys.exit(0)
     if options.warnings_only:
         test_warnings()
         sys.exit(0)
@@ -935,6 +980,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
 
     if options.defaults_only:
         test_default_apps_page()
+        test_startup_page()
         sys.exit(0)
 
     if options.hotkeys_only:
@@ -1020,6 +1066,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
         assert not saves()
     test_onboarding()
     test_default_apps_page()
+    test_startup_page()
     test_spacing()
     test_hotkeys()
     test_hotkey_editor()

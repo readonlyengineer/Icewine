@@ -160,9 +160,13 @@ in {
     python3 ${./theme-live.py} ${self}
     touch "$out"
   '';
-  mime = pkgs.runCommand "icewine-mime-checks" {
+  mime =
+    assert !(builtins.hasAttr "xdg/autostart/icewine-manager.desktop" desktop.environment.etc);
+    assert optIn.environment.etc."xdg/autostart/icewine-manager.desktop".source == ../session/manager.desktop;
+    pkgs.runCommand "icewine-mime-checks" {
     nativeBuildInputs = [ pkgs.python3 pkgs.xdg-utils pkgs.xdg-terminal-exec ];
   } ''
+    python3 ${./startup.py} ${self}
     python3 ${./mime.py} ${self} ${pkgs.xdg-utils}/bin/xdg-mime \
       ${pkgs.xdg-utils}/bin/xdg-open ${pkgs.xdg-terminal-exec}/bin/xdg-terminal-exec \
       ${directoryDefault}/share/applications/mimeapps.list

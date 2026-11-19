@@ -40,7 +40,7 @@ elif name=="loginctl":
 elif name=="uwsm":
  if args[:2]==["check","is-active"]: sys.exit(0 if mode=="active-uwsm" else 1)
  if args[0]=="start":
-  assert args[1:]==["-U","run","-g","-1","-eD","Icewine:Hyprland","-N","Icewine","--","start-hyprland","--","--config",os.environ["ICEWINE_ONBOARDING_DIR"]+"/onboard.lua"],args
+  assert args[1:]==["-U","run","-g","-1","-eD","IcewineOnboarding:Icewine:Hyprland","-N","Icewine","--","start-hyprland","--","--config",os.environ["ICEWINE_ONBOARDING_DIR"]+"/onboard.lua"],args
   assert os.environ["UWSM_WAIT_VARNAMES"]=="ICEWINE_ONBOARDING_READY"
   if mode=="session-fail": sys.exit(1)
   env=dict(os.environ,WAYLAND_DISPLAY="wayland-fixture",HYPRLAND_INSTANCE_SIGNATURE="fixture")

@@ -279,6 +279,11 @@ print(chosen[0] if chosen else "terminal.desktop")
             assert roles()[3]["label"] == "Browser with spaces Ω"
             child = subprocess.run([sys.executable, str(source / "scripts/manage"), "default-apps-state"], env=dict(os.environ), capture_output=True, text=True, check=True)
             assert bytes.fromhex(child.stdout.splitlines()[3].split("\t")[3]).decode() == "Browser with spaces Ω"
+            # A user XDG startup mask survives ordinary and overwrite Apply.
+            startup = config / "autostart/icewine-manager.desktop"
+            startup.parent.mkdir(parents=True)
+            startup.write_bytes(manage.STARTUP_TUI_MASK)
+            startup_saved = startup.read_bytes()
             # A chosen directory handler survives unrelated Utilities Apply, even overwrite.
             apply(2, "browser.desktop")
             mime_paths = manage.default_paths(config, data)[0]
@@ -315,6 +320,7 @@ print(chosen[0] if chosen else "terminal.desktop")
                 assert not any(argv[:2] == ["xdg-mime", "default"] for argv in utilities(overwrite))
             without_xdg_mime()
             without_xdg_mime(overwrite=True)
+            assert startup.read_bytes() == startup_saved
             assert roles()[2]["label"] == "Browser with spaces Ω"
             assert "application/zip=archive.desktop;" in generic.read_text()
             # Utilities Apply now uses discovered choices, never inventing a Yazi entry.

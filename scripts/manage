@@ -11,6 +11,7 @@ import platform
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -750,17 +751,16 @@ def default_edit(raw, section, updates):
 
 
 def default_snapshot(path):
-    import stat
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(info.st_mode):
         raise ValueError(f"Default preference is Read Only: {path}")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
     with os.fdopen(fd, "rb") as stream:
         actual = os.fstat(stream.fileno())
-        if (info.st_dev, info.st_ino) != (actual.st_dev, actual.st_ino):
+        if not stat.S_ISREG(actual.st_mode) or (info.st_dev, info.st_ino) != (actual.st_dev, actual.st_ino):
             raise ValueError(f"Default preference changed: {path}")
         return (info.st_dev, info.st_ino, info.st_mtime_ns, stat.S_IMODE(info.st_mode), stream.read())
 
@@ -776,6 +776,9 @@ def default_commit(edits, recovering=False, before_commit=None, after_commit=Non
             path.parent.mkdir(parents=True, exist_ok=True)
             theme.writable(path)
             parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            if contents is None:
+                staged.append((path, before, contents, parent, None, None))
+                continue
             temporary = ".icewine-default-" + os.urandom(12).hex()
             item = (path, before, contents, parent, temporary, None)
             staged.append(item)
@@ -797,7 +800,10 @@ def default_commit(edits, recovering=False, before_commit=None, after_commit=Non
             if ((directory.st_dev, directory.st_ino) != (pinned.st_dev, pinned.st_ino)
                     or default_snapshot(path) != before or not default_owned(path)):
                 raise ValueError(f"Default preference changed before saving: {path}")
-            os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+            if temporary is None:
+                os.unlink(path.name, dir_fd=parent)
+            else:
+                os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
             written.append((path, before, expected))
             os.fsync(parent)
         if after_commit is not None:
@@ -819,12 +825,13 @@ def default_commit(edits, recovering=False, before_commit=None, after_commit=Non
             except (OSError, ValueError) as recovery:
                 failures.append(f"{path}: {recovery}")
         if failures:
-            raise ValueError("Couldn’t save default application; recovery needs attention: " + "; ".join(failures)) from error
-        raise ValueError("Couldn’t save default application. Previous settings retained.") from error
+            raise ValueError("Couldn’t save application preference; recovery needs attention: " + "; ".join(failures)) from error
+        raise ValueError("Couldn’t save application preference. Previous settings retained.") from error
     finally:
         for _, _, _, parent, temporary, _ in staged:
             try:
-                os.unlink(temporary, dir_fd=parent)
+                if temporary is not None:
+                    os.unlink(temporary, dir_fd=parent)
             except FileNotFoundError:
                 pass
             os.close(parent)
@@ -1050,9 +1057,120 @@ def default_apps(argv, config, data, state, *, defaults_lock=None, automatic=Fal
         return True
 
 
+
+STARTUP_TUI = "icewine-manager.desktop"
+STARTUP_TUI_MASK = b"[Desktop Entry]\nType=Application\nName=Icewine TUI\nHidden=true\nX-Icewine-Startup-Opt-Out=true\n"
+
+
+def startup_read(path):
+    try:
+        expected = path.stat()
+        if not stat.S_ISREG(expected.st_mode):
+            return None
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+        with os.fdopen(fd, "rb") as stream:
+            actual = os.fstat(stream.fileno())
+            if stat.S_ISREG(actual.st_mode) and (expected.st_dev, expected.st_ino) == (actual.st_dev, actual.st_ino):
+                return stream.read()
+    except OSError:
+        pass
+    return None
+
+
+def startup_state(config, data):
+    # Native XDG precedence: a user Hidden entry masks the same system basename.
+    roots = [config, *(Path(p) for p in (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") if p.startswith("/"))]
+    entries, inputs = {}, []
+    tui_default = startup_read(Path(os.environ.get("ICEWINE_STARTUP_ENTRY", "/usr/share/icewine/manager.desktop")))
+    for root in roots:
+        directory = root / "autostart"
+        for path in sorted(directory.glob("*.desktop")):
+            if not re.fullmatch(r"[\w.+-]+\.desktop", path.name):
+                continue
+            raw = startup_read(path)
+            inputs.append((str(path), raw.hex() if raw is not None else None, default_owned(path)))
+            if path.name in entries:
+                continue
+            try:
+                entry = default_ini(raw or b"")["Desktop Entry"]
+                name = "".join(c if c.isprintable() else " " for c in entry.get("Name", path.stem))
+                enabled = entry.get("Hidden") != "true"
+                valid = entry.get("Type") == "Application"
+            except (KeyError, ValueError):
+                name, enabled, valid = path.stem + " (invalid entry)", False, False
+            target = config / "autostart" / path.name
+            managed = root != config and path.name == STARTUP_TUI and raw is not None and raw == tui_default
+            editable = valid and (root == config or managed) and default_owned(target)
+            entries[path.name] = dict(id=path.name, name=name, enabled=enabled, readonly=not editable, raw=raw,
+                                      managed=managed)
+    _, _, _, _, data_roots = default_paths(config, data)
+    applications, _ = default_inventory(data_roots)
+    for identifier, app in applications.items():
+        inputs.append((identifier, app["raw"].hex()))
+        if identifier not in entries and default_ini(app["raw"])["Desktop Entry"].get("Exec"):
+            target = config / "autostart" / identifier
+            entries[identifier] = dict(id=identifier, name=app["name"], enabled=False,
+                                      readonly=not default_owned(target), raw=app["raw"], managed=False)
+    revision = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    return revision, sorted(entries.values(), key=lambda e: (e["id"] != STARTUP_TUI, e["name"].casefold(), e["id"]))
+
+
+def startup_apps(argv, config, data, state):
+    if argv == ["startup-state"]:
+        revision, entries = startup_state(config, data)
+        for entry in entries:
+            print("\t".join((revision, entry["id"].encode().hex(), entry["name"].encode().hex(),
+                              str(entry["enabled"]).lower(), str(entry["readonly"]).lower())))
+        return
+    if len(argv) != 3 or argv[0] != "startup-toggle":
+        raise ValueError("Invalid startup request")
+    if os.getuid() == 0:
+        raise ValueError("run icewine as your desktop user")
+    lock_path = state / "defaults.lock"
+    theme.writable(lock_path)
+    state.mkdir(parents=True, exist_ok=True)
+    with os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        revision, entries = startup_state(config, data)
+        entry = next((entry for entry in entries if entry["id"] == argv[2]), None)
+        if revision != argv[1] or entry is None:
+            raise ValueError("Startup applications changed; reopen Default Apps")
+        if entry["readonly"]:
+            raise ValueError("Startup application is Read Only")
+        target = config / "autostart" / entry["id"]
+        before = default_snapshot(target)
+        if entry["managed"]:
+            contents = STARTUP_TUI_MASK
+        elif entry["id"] == STARTUP_TUI and entry["raw"] == STARTUP_TUI_MASK:
+            contents = None  # Remove only Icewine's own opt-out and inherit current host policy.
+        else:
+            contents = default_edit(entry["raw"], "Desktop Entry", {"Hidden": str(entry["enabled"]).lower()})
+        def current():
+            if startup_state(config, data)[0] != revision:
+                raise ValueError("Startup applications changed before saving")
+        default_commit([(target, before, contents)], before_commit=current)
+
+
+def startup_launch():
+    # Private bootstrap has its own terminal and lifecycle. Check again even if
+    # the ordinary XDG entry is generated before the private terminal starts.
+    if "IcewineOnboarding" in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":"):
+        return
+    owner = os.environ.get("ICEWINE_STARTUP_USER")
+    if owner:
+        if pwd.getpwuid(os.getuid()).pw_name != owner:
+            return
+    subprocess.run(["kitty", "--class", "icewine-manager", "-e", "icewine-manage"], check=True)
+
 def main(argv):
     config, data = theme.xdg("XDG_CONFIG_HOME", ".config"), theme.xdg("XDG_DATA_HOME", ".local/share")
     state = theme.xdg("XDG_STATE_HOME", ".local/state") / "icewine"
+    if argv == ["startup-launch"]:
+        startup_launch()
+        return
+    if argv and argv[0] in {"startup-state", "startup-toggle"}:
+        startup_apps(argv, config, data, state)
+        return
     if argv and argv[0] in {"default-apps-state", "default-apps-apply"}:
         default_apps(argv, config, data, state)
         return

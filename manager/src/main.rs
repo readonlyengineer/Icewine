@@ -13,7 +13,7 @@ const ROWS: &[(&str, &str, &str)] = &[
 #[derive(Clone, Copy, PartialEq)]
 enum Control { Theme, Preview(usize), Taskbar, Transparency, Layout, Wallpaper, Monitors,
     Utility(&'static str), Widget(usize), Bar(usize), BarWidth, Back, Card(usize), Stack(usize),
-    GridAction(usize), GridTools, Hotkeys, DefaultRole(usize), DefaultChoice(usize), Steam, Overwrite, Apply }
+    GridAction(usize), GridTools, Hotkeys, DefaultRole(usize), DefaultChoice(usize), Startup(usize), Steam, Overwrite, Apply }
 
 const STEAM: &[&str] = &["none", "native", "flatpak"];
 
@@ -68,6 +68,23 @@ impl DefaultApp {
     }
     fn save(&self, role: usize, choice: usize) -> io::Result<String> {
         widget_command(&["default-apps-apply".into(), self.revision.clone(), role.to_string(), self.choices[choice].0.clone()])
+    }
+}
+struct StartupApp { revision: String, id: String, label: String, enabled: bool, readonly: bool }
+impl StartupApp {
+    fn load() -> io::Result<Vec<Self>> {
+        widget_command(&["startup-state".into()])?.lines().map(|line| {
+            let fields: Vec<_> = line.split('\t').collect();
+            if fields.len() != 5 || fields[0].len() != 64 || !fields[0].bytes().all(|c| c.is_ascii_hexdigit())
+                || !matches!(fields[3], "true" | "false") || !matches!(fields[4], "true" | "false") {
+                return Err(io::Error::other("Invalid startup application state"));
+            }
+            Ok(Self { revision: fields[0].into(), id: default_text(fields[1])?, label: default_text(fields[2])?,
+                enabled: fields[3] == "true", readonly: fields[4] == "true" })
+        }).collect()
+    }
+    fn toggle(&self) -> io::Result<String> {
+        widget_command(&["startup-toggle".into(), self.revision.clone(), self.id.clone()])
     }
 }
 // The accepted reference clips a row rather than moving the following rows.
@@ -437,6 +454,8 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
         _ => {}
     }
     let mut default_settings: Option<Vec<DefaultApp>> = None;
+    let mut startup_settings = Vec::<StartupApp>::new();
+    let mut default_scroll = 0usize;
     let mut default_chooser: Option<usize> = None;
     let mut default_row = 0usize;
     let mut default_start = 0usize;
@@ -466,6 +485,11 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
         crossterm::execute!(io::stdout(), event::EnableMouseCapture)?;
         loop {
             if page == 2 && default_settings.is_none() {
+                default_scroll = 0;
+                match StartupApp::load() {
+                    Ok(values) => startup_settings = values,
+                    Err(error) => { startup_settings.clear(); message = error.to_string(); },
+                }
                 match DefaultApp::load() {
                     Ok(value) => default_settings = Some(value),
                     Err(error) => { message = error.to_string(); default_settings = Some(Vec::new()); },
@@ -526,7 +550,8 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                 controls = if let Some(role) = default_chooser {
                     default_settings.as_ref().and_then(|values| values.get(role)).map(|value| (0..value.choices.len()).map(Control::DefaultChoice).collect()).unwrap_or_default()
                 } else {
-                    default_settings.as_ref().map(|values| values.iter().enumerate().filter(|(_, value)| !value.readonly).map(|(index, _)| Control::DefaultRole(index)).collect()).unwrap_or_default()
+                    default_settings.as_ref().map(|values| values.iter().enumerate().map(|(index, _)| Control::DefaultRole(index))
+                        .chain(startup_settings.iter().enumerate().map(|(index, _)| Control::Startup(index))).collect()).unwrap_or_default()
                 };
             }
             if page == 4 && subpage == 0 { controls = vec![Control::Hotkeys]; }
@@ -611,17 +636,38 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                                 }
                             }
                         } else {
-                            let rows_height = (values.len() as u16 * 2).saturating_sub(1);
-                            let top = body.y + body.height.saturating_sub(rows_height) / 2;
+                            let mut lines: Vec<(String, Option<Control>, bool)> = vec![("Association defaults".into(), None, false)];
                             for (index, value) in values.iter().enumerate() {
                                 let suffix = if value.readonly { " - Read Only" } else { "  ›" };
                                 let role = format!("{:<20}", DEFAULT_ROLES[index]);
                                 let fixed_width = Line::from(role.as_str()).width() + Line::from(suffix).width();
                                 let app = default_clip(&value.label, (body.width as usize).saturating_sub(fixed_width));
-                                let text = format!("{role}{app}{suffix}");
-                                let rect = Rect::new(body.x, top + index as u16 * 2, body.width, 1);
-                                frame.render_widget(Paragraph::new(text).style(if value.readonly { muted } else if pane && current == Control::DefaultRole(index) { highlighted } else { normal }), rect);
-                                if !value.readonly { hits.push((rect, Control::DefaultRole(index))); }
+                                lines.push((format!("{role}{app}{suffix}"), Some(Control::DefaultRole(index)), value.readonly));
+                            }
+                            lines.push((String::new(), None, false));
+                            lines.push(("Startup applications".into(), None, false));
+                            lines.push(("Enter: toggle for next login (native conditions apply)".into(), None, false));
+                            for (index, value) in startup_settings.iter().enumerate() {
+                                let prefix = format!("{} ", tick(value.enabled));
+                                let suffix = if value.readonly { " - Read Only" } else { "" };
+                                let fixed_width = Line::from(prefix.as_str()).width() + Line::from(suffix).width();
+                                let app = default_clip(&value.label, (body.width as usize).saturating_sub(fixed_width));
+                                lines.push((format!("{prefix}{app}{suffix}"), Some(Control::Startup(index)), value.readonly));
+                            }
+                            if startup_settings.is_empty() { lines.push(("No startup applications available.".into(), None, true)); }
+                            let height = body.height as usize;
+                            if pane {
+                                if let Some(line) = lines.iter().position(|(_, control, _)| *control == Some(current)) {
+                                    if line < default_scroll { default_scroll = line; }
+                                    if line >= default_scroll + height { default_scroll = line + 1 - height; }
+                                }
+                            }
+                            default_scroll = default_scroll.min(lines.len().saturating_sub(height));
+                            for (offset, (text, control, readonly)) in lines.iter().skip(default_scroll).take(height).enumerate() {
+                                let rect = Rect::new(body.x, body.y + offset as u16, body.width, 1);
+                                let style = if pane && *control == Some(current) { highlighted } else if *readonly { muted } else if control.is_none() { accent } else { normal };
+                                frame.render_widget(Paragraph::new(text.as_str()).style(style), rect);
+                                if let Some(control) = control { hits.push((rect, *control)); }
                             }
                         }
                     }
@@ -922,6 +968,10 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                         }
                         default_chooser = None; focus = default_row;
                         match DefaultApp::load() { Ok(value) => default_settings = Some(value), Err(error) => { default_settings = Some(Vec::new()); message = error.to_string(); } }
+                    } else if let Control::Startup(index) = controls[focus] {
+                        if startup_settings[index].readonly { continue; }
+                        message = match startup_settings[index].toggle() { Ok(_) => "Startup preference saved for next login.".into(), Err(error) => error.to_string() };
+                        match StartupApp::load() { Ok(values) => startup_settings = values, Err(error) => { startup_settings.clear(); message = error.to_string(); } }
                     } else if let Control::DefaultRole(role) = controls[focus] {
                         match DefaultApp::load() {
                             Ok(values) if !values[role].readonly => {

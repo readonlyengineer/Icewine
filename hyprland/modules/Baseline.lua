@@ -3,6 +3,8 @@
 -- global behaviour fixes, and the (commented) permissions reference.
 -- Hardware-specific overrides are supplied by the host configuration.
 
+local desktop = os.getenv("XDG_CURRENT_DESKTOP")
+
 hl.config({
 	general = {
 		gaps_in          = 5,
@@ -33,7 +35,7 @@ hl.config({
 		force_default_wallpaper = -1,
 		disable_hyprland_logo   = true,
 		-- Icewine's desktop identity is intentionally managed by UWSM.
-		disable_xdg_env_checks  = os.getenv("XDG_CURRENT_DESKTOP") == "Icewine:Hyprland",
+		disable_xdg_env_checks  = desktop == "Icewine:Hyprland" or desktop == "IcewineOnboarding:Icewine:Hyprland",
 	},
 
 	ecosystem = {
