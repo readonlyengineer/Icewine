@@ -1059,7 +1059,7 @@ Scope {
     # Keep actual shared state/IPC/settings methods without Wayland panels or
     # host metric discovery. This does not establish real compositor capture.
     loader_start = native_topbar.index("                Loader {\n                    id: switcher")
-    loader_end = native_topbar.index("                Bar.StatusPopout {", loader_start)
+    loader_end = native_topbar.index("                Item {\n                    id: widgetContent", loader_start)
     sizing_loader = native_topbar[loader_start:loader_end].replace("id: switcher", "id: sizedLoader")
     sizing_loader = sizing_loader.replace("root.", "topbar.").replace("panel.", "geometryHost.").replace("input.", "geometryHost.")
     sizing_loader = sizing_loader.replace("sourceComponent: WindowSwitcher {", "sourceComponent: Modules.WindowSwitcher {")

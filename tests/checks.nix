@@ -52,7 +52,7 @@ let
     services.icewine.login.enable = true;
   }]; }).config;
   barPolicy = (desktopSystem.extendModules { modules = [{
-    services.icewine.widgets = { barBehaviour = "always"; barLocation = "bottom"; barWidth = 99; barStyle = "floating"; };
+    services.icewine.widgets = { barBehaviour = "always"; barLocation = "bottom"; barWidth = 99; barStyle = "floating"; barScale = 50; widgetScale = 200; };
   }]; }).config;
   loginOff = desktop;
   greeterSystem = desktopSystem.extendModules { modules = [{
@@ -298,10 +298,14 @@ in {
     assert desktop.services.icewine.widgets.barLocation == null;
     assert desktop.services.icewine.widgets.barWidth == null;
     assert desktop.services.icewine.widgets.barStyle == null;
+    assert desktop.services.icewine.widgets.barScale == null;
+    assert desktop.services.icewine.widgets.widgetScale == null;
     assert barPolicy.services.icewine.widgets.barBehaviour == "always";
     assert barPolicy.services.icewine.widgets.barLocation == "bottom";
     assert barPolicy.services.icewine.widgets.barWidth == 99;
     assert barPolicy.services.icewine.widgets.barStyle == "floating";
+    assert barPolicy.services.icewine.widgets.barScale == 50;
+    assert barPolicy.services.icewine.widgets.widgetScale == 200;
     assert !(handheld.systemd.user.services ? icewine-keyboard);
     assert hasPackage "wtype" optIn.environment.systemPackages;
     assert handheld.services.icewine.applications.steam == [ "steam" "-gamepadui" ];

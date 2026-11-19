@@ -27,6 +27,14 @@ QtObject {
         return widgetSelections.barWidth ?? 80
     }
 
+    readonly property real barScale: sizeScale("barScale")
+    readonly property real widgetScale: sizeScale("widgetScale")
+
+    function sizeScale(name) {
+        const value = widgetPolicy[name] ?? widgetSelections[name] ?? 100
+        return Cards.validScale(value) ? value / 100 : 1
+    }
+
     function barChoice(name, choices, fallback) {
         const policy = widgetPolicy[name]
         if (policy !== undefined && policy !== null)

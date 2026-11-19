@@ -56,6 +56,16 @@ in {
         default = null;
         description = "Optional bar width percentage policy; null permits the user preference (default 80).";
       };
+      barScale = lib.mkOption {
+        type = lib.types.nullOr (lib.types.ints.between 50 200);
+        default = null;
+        description = "Optional topbar size percentage policy; null permits the user preference (default 100). Width is independent.";
+      };
+      widgetScale = lib.mkOption {
+        type = lib.types.nullOr (lib.types.ints.between 50 200);
+        default = null;
+        description = "Optional card/popup size percentage policy; null permits the user preference (default 100).";
+      };
       barStyle = lib.mkOption {
         type = lib.types.nullOr (lib.types.enum [ "anchored" "floating" ]);
         default = null;

@@ -73,3 +73,18 @@ for (const policy of [undefined, null, "none", "launcher", "topbar", "invalid", 
         policy == null ? "topbar" : Cards.oskAccessModes.includes(policy) ? policy : "none")
 }
 console.log("OSK settings: exact enum, policy ownership and safe invalid-policy default pass")
+
+for (const name of ["barScale", "widgetScale"]) {
+    for (const value of [50, 51, 100, 137, 200]) assert.equal(Cards.preferences({[name]: value})[name], value)
+    for (const value of [49, 201, 1, 0.5, 50.5, "100", true, null, NaN, Infinity])
+        assert.throws(() => Cards.preferences({[name]: value}))
+}
+
+const sizeScale = settings.match(/    function sizeScale\([^\n]*\) \{[\s\S]*?^    \}/m)[0]
+for (const name of ["barScale", "widgetScale"])
+for (const policy of [undefined, null, 50, 137, 200, 201, "100", true]) {
+    const context = vm.createContext({Cards, widgetPolicy: {[name]: policy}, widgetSelections: {[name]: 173}})
+    vm.runInContext(sizeScale, context)
+    assert.equal(context.sizeScale(name), policy == null ? 1.73 : Cards.validScale(policy) ? policy / 100 : 1)
+}
+console.log("scales: inclusive integer percentage bounds, saved choices, policy precedence and safe fallback pass")

@@ -150,11 +150,19 @@ to null (user choice); true/false enforces policy in the manager and shell.
 `.barLocation` accepts `above`, `top`, or `bottom`. `.barWidth` accepts integer
 percentages 50–100; `.barStyle` accepts `anchored` or `floating`. `.oskAccess`
 accepts `none`, `launcher`, or `topbar`. All default to
-null (user choice).
-The Widgets page requires shipped Settings.qml and a desktop/handheld entry;
-custom settings or entries are read-only here. Invalid non-null widget policy
-also makes the editor read-only and reports an error; repair the host policy
-before saving.
+null (user choice). Appearance also exposes independent Topbar size and Widget
+size controls from 0.5× to 2× (default 1×, 0.1× adjustments). Topbar size scales
+bar controls and height; Width remains a separate screen percentage. Widget size
+scales configured cards/popups, including their text and hit targets. Window
+switcher, notification toasts, controller radial, keyboard and lockscreen retain
+their own sizes. Cards stay within the available screen and retain their native
+scrolling. `.barScale` and `.widgetScale` policies and saved preferences use integer
+percentages 50–200 (null policy permits user choice). Existing intermediate
+integer percentages are displayed and retained until changed.
+Widget controls require shipped Settings.qml and a desktop/handheld entry.
+The size controls also require the shipped Topbar and CardModules implementation.
+Invalid non-null widget policy makes the editor read-only and reports an error;
+repair the host policy before saving.
 Wallpaper pickers use optional Yazi; Configure monitors opens optional HyprMon.
 HyprMon owns its live/save actions, which Cancel does not undo.
 NixOS utility selections reflect the module options and are read-only. Apply

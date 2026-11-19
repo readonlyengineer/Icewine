@@ -28,7 +28,9 @@ Scope {
     property bool layoutsEnabled: true
     readonly property bool layoutActive: layoutsEnabled && !sessionLocked
         && panels.instances.some(panel => panel.widgetHere && panel.layoutActive)
-    readonly property int barHeight: 38
+    readonly property real barScale: layoutScale(Config.Settings["barScale"])
+    readonly property real widgetScale: layoutScale(Config.Settings["widgetScale"])
+    readonly property int barHeight: Math.ceil(38 * root.barScale)
     readonly property int shadowDrop: 4
     readonly property int shadowExtent: shadowDrop + 16 // Match MultiEffect.blurMax below.
     readonly property bool fullBar: fullWidth || radialVisible || Config.Settings.barWidth === 100
@@ -70,6 +72,11 @@ Scope {
     property var clipboardPaste: null
     property var keyboardRequest: null
     property int barModifiersHeld: 0
+
+    // Older editable Settings.qml files may omit both scale properties.
+    function layoutScale(value) {
+        return Number.isFinite(value) && value >= 0.5 && value <= 2 ? value : 1
+    }
 
     function cancelKeyboardRequest() {
         keyboardRequest = null
@@ -561,82 +568,89 @@ Scope {
                     bottomLeftRadius: !root.fullBar && (root.floatingBar || !root.bottomBar) ? (root.floatingBar ? height / 2 : 10) : 0
                     bottomRightRadius: bottomLeftRadius
 
-                    // Consume bar input below its controls, above outside-dismiss.
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.AllButtons
-                        onWheel: event => event.accepted = true
-                    }
+                    Item {
+                        id: barContent
+                        width: surface.width / root.barScale
+                        height: 38
+                        scale: root.barScale
+                        transformOrigin: Item.TopLeft
+                        // Consume bar input below its controls, above outside-dismiss.
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.AllButtons
+                            onWheel: event => event.accepted = true
+                        }
 
-                    // Bound intrinsic rows around the centred clock; overflow remains draggable.
-                    readonly property real controlWidth: Math.max(0, (width - barClock.implicitWidth) / 2 - 12)
-                    Flickable {
-                        id: workspaceScroll
-                        anchors { left: parent.left; leftMargin: 4; verticalCenter: parent.verticalCenter }
-                        width: Math.min(contentWidth, surface.controlWidth)
-                        height: 29
-                        contentWidth: workspaceRow.implicitWidth
-                        contentHeight: height
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        flickableDirection: Flickable.HorizontalFlick
-                        ScrollBar.horizontal: ScrollBar {}
-                        Row {
-                            id: workspaceRow
-                            spacing: 4
-                            Bar.Logo {
-                                id: logo
-                                visible: Config.Settings.cardStacks.some(stack => stack.modules[0] === "launcher")
-                                backgroundCount: statusPopout.backgroundCount
-                                backgroundAttention: statusPopout.backgroundAttention
-                                onActivated: root.openWidget("launcher", true, panel.screen.name)
-                            }
-                            Bar.Workspaces {
-                                id: workspaces
-                                compositor: root.compositor
-                                screen: panel.screen
-                                onActivateRequested: window => root.activateToplevel(window)
-                            }
-                        }
-                    }
-                    Bar.Clock { id: barClock; anchors.centerIn: parent; now: clock.date }
-                    Flickable {
-                        id: statusScroll
-                        anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
-                        width: Math.min(contentWidth, surface.controlWidth)
-                        height: 29
-                        contentWidth: statusRow.implicitWidth
-                        contentHeight: height
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        flickableDirection: Flickable.HorizontalFlick
-                        ScrollBar.horizontal: ScrollBar {}
-                        Row {
-                            id: statusRow
-                            spacing: 4
-                            Bar.NowPlaying {
-                                id: nowPlaying
-                                player: Config.Settings.cardStacks.some(stack => stack.modules[0] === "media") ? root.player : null
-                                onPopoutActivated: root.openWidget("media", true, panel.screen.name)
-                                onMediaRequested: root.raiseMedia()
-                            }
-                            Bar.StatusIcons {
-                                id: statusIcons
-                                cardStacks: Config.Settings.cardStacks.filter(stack => stack.modules[0] !== "launcher" && stack.modules[0] !== "media")
-                                notificationService: root.notificationService
-                                player: root.player
-                                layoutsEnabled: root.layoutsEnabled
-                                backgroundCount: statusPopout.backgroundCount
-                                backgroundAttention: statusPopout.backgroundAttention
-                                onKeyboardRequested: root.showKeyboard("topbar")
-                                onMediaRequested: root.raiseMedia()
-                                onPopoutActivated: page => root.openWidget(page, true, panel.screen.name)
+                        // Bound intrinsic rows around the centred clock; overflow remains draggable.
+                        readonly property real controlWidth: Math.max(0, (width - barClock.implicitWidth) / 2 - 12)
+                        Flickable {
+                            id: workspaceScroll
+                            anchors { left: parent.left; leftMargin: 4; verticalCenter: parent.verticalCenter }
+                            width: Math.min(contentWidth, barContent.controlWidth)
+                            height: 29
+                            contentWidth: workspaceRow.implicitWidth
+                            contentHeight: height
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            flickableDirection: Flickable.HorizontalFlick
+                            ScrollBar.horizontal: ScrollBar {}
+                            Row {
+                                id: workspaceRow
+                                spacing: 4
+                                Bar.Logo {
+                                    id: logo
+                                    visible: Config.Settings.cardStacks.some(stack => stack.modules[0] === "launcher")
+                                    backgroundCount: statusPopout.backgroundCount
+                                    backgroundAttention: statusPopout.backgroundAttention
+                                    onActivated: root.openWidget("launcher", true, panel.screen.name)
+                                }
+                                Bar.Workspaces {
+                                    id: workspaces
+                                    compositor: root.compositor
+                                    screen: panel.screen
+                                    onActivateRequested: window => root.activateToplevel(window)
+                                }
                             }
                         }
-                    }
-                    HoverHandler {
-                        id: barHover
-                        enabled: root.barVisible
+                        Bar.Clock { id: barClock; anchors.centerIn: parent; now: clock.date }
+                        Flickable {
+                            id: statusScroll
+                            anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                            width: Math.min(contentWidth, barContent.controlWidth)
+                            height: 29
+                            contentWidth: statusRow.implicitWidth
+                            contentHeight: height
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            flickableDirection: Flickable.HorizontalFlick
+                            ScrollBar.horizontal: ScrollBar {}
+                            Row {
+                                id: statusRow
+                                spacing: 4
+                                Bar.NowPlaying {
+                                    id: nowPlaying
+                                    player: Config.Settings.cardStacks.some(stack => stack.modules[0] === "media") ? root.player : null
+                                    onPopoutActivated: root.openWidget("media", true, panel.screen.name)
+                                    onMediaRequested: root.raiseMedia()
+                                }
+                                Bar.StatusIcons {
+                                    id: statusIcons
+                                    cardStacks: Config.Settings.cardStacks.filter(stack => stack.modules[0] !== "launcher" && stack.modules[0] !== "media")
+                                    notificationService: root.notificationService
+                                    player: root.player
+                                    layoutsEnabled: root.layoutsEnabled
+                                    backgroundCount: statusPopout.backgroundCount
+                                    backgroundAttention: statusPopout.backgroundAttention
+                                    onKeyboardRequested: root.showKeyboard("topbar")
+                                    onMediaRequested: root.raiseMedia()
+                                    onPopoutActivated: page => root.openWidget(page, true, panel.screen.name)
+                                }
+                            }
+                        }
+                        HoverHandler {
+                            id: barHover
+                            enabled: root.barVisible
+                        }
                     }
                     onTargetYChanged: { barSlide.to = targetY; barSlide.restart() }
                     onTargetOpacityChanged: { barFade.to = targetOpacity; barFade.restart() }
@@ -813,51 +827,59 @@ Scope {
                         onActivateRequested: window => root.activateToplevel(window)
                     }
                 }
-                Bar.StatusPopout {
-                    id: statusPopout
-                    shadowDrop: root.shadowDrop
-                    layer.enabled: visible
-                    layer.effect: MultiEffect {
-                        shadowEnabled: !statusPopout.floatingCards
-                        shadowColor: "#000000"
-                        shadowOpacity: 0.35
-                        shadowBlur: 0.6
-                        blurMax: 16
-                        shadowVerticalOffset: root.shadowDrop
+                Item {
+                    id: widgetContent
+                    // Layout in logical widget units; Qt maps rendering and input together.
+                    width: input.width / root.widgetScale
+                    height: input.height / root.widgetScale
+                    scale: root.widgetScale
+                    transformOrigin: Item.TopLeft
+                    Bar.StatusPopout {
+                        id: statusPopout
+                        shadowDrop: root.shadowDrop
+                        layer.enabled: visible
+                        layer.effect: MultiEffect {
+                            shadowEnabled: !statusPopout.floatingCards
+                            shadowColor: "#000000"
+                            shadowOpacity: 0.35
+                            shadowBlur: 0.6
+                            blurMax: 16
+                            shadowVerticalOffset: root.shadowDrop
+                        }
+                        shown: panel.widgetHere && root.ui.page !== "switcher"
+                        animateClose: !root.instantBarHide && !root.sessionLocked
+                        engaged: root.widgetEngaged
+                        Binding {
+                            target: statusPopout
+                            property: "currentPage"
+                            value: root.ui.page
+                            when: statusPopout.shown
+                            restoreMode: Binding.RestoreNone
+                        }
+                        x: Math.max(8 / root.widgetScale, Math.min(statusPopout.configuration?.modules[0] === "launcher"
+                            ? surface.x / root.widgetScale : (surface.x + surface.width) / root.widgetScale - width,
+                            parent.width - width - 8 / root.widgetScale))
+                        y: root.bottomBar ? Math.max(0, parent.height - 4 / root.widgetScale - height) : 4 / root.widgetScale
+                        width: Math.max(0, Math.min(implicitWidth, parent.width - 16 / root.widgetScale))
+                        height: Math.max(0, Math.min(implicitHeight, parent.height - 12 / root.widgetScale))
+                        layoutsEnabled: root.layoutsEnabled
+                        excludeSteamApps: root.excludeSteamApps
+                        compositor: root.compositor
+                        notificationService: root.notificationService
+                        session: root.session
+                        powerState: root
+                        metrics: metrics
+                        monitorName: panel.screen.name
+                        player: root.player
+                        clipboardHistory: clipboardHistory
+                        pasteBusy: root.clipboardPaste !== null
+                        onPasteRequested: entry => root.pasteClipboard(entry)
+                        onEngageRequested: root.engageWidget()
+                        onDismissRequested: root.dismissWidget()
+                        onHandoffRequested: root.handoff()
+                        onKeyboardRequested: root.showKeyboard("launcher")
+                        onMediaRequested: root.raiseMedia()
                     }
-                    shown: panel.widgetHere && root.ui.page !== "switcher"
-                    animateClose: !root.instantBarHide && !root.sessionLocked
-                    engaged: root.widgetEngaged
-                    Binding {
-                        target: statusPopout
-                        property: "currentPage"
-                        value: root.ui.page
-                        when: statusPopout.shown
-                        restoreMode: Binding.RestoreNone
-                    }
-                    x: Math.max(8, Math.min(statusPopout.configuration?.modules[0] === "launcher"
-                        ? surface.x : surface.x + surface.width - width,
-                        panel.width - width - 8))
-                    y: root.bottomBar ? Math.max(0, input.height - 4 - height) : 4
-                    width: Math.max(0, Math.min(implicitWidth, panel.width - 16))
-                    height: Math.max(0, Math.min(implicitHeight, input.height - 12))
-                    layoutsEnabled: root.layoutsEnabled
-                    excludeSteamApps: root.excludeSteamApps
-                    compositor: root.compositor
-                    notificationService: root.notificationService
-                    session: root.session
-                    powerState: root
-                    metrics: metrics
-                    monitorName: panel.screen.name
-                    player: root.player
-                    clipboardHistory: clipboardHistory
-                    pasteBusy: root.clipboardPaste !== null
-                    onPasteRequested: entry => root.pasteClipboard(entry)
-                    onEngageRequested: root.engageWidget()
-                    onDismissRequested: root.dismissWidget()
-                    onHandoffRequested: root.handoff()
-                    onKeyboardRequested: root.showKeyboard("launcher")
-                    onMediaRequested: root.raiseMedia()
                 }
             }
 

@@ -106,6 +106,7 @@ parser.add_argument("--onboarding-only", action="store_true", help="check sessio
 parser.add_argument("--utilities-only", action="store_true", help="check Utilities columns, focus, actions and resize in ordinary/onboarding modes")
 parser.add_argument("--spacing-only", action="store_true", help="check page geometry, wrapping and action placement with synthetic data")
 parser.add_argument("--startup-only", action="store_true", help="check inline startup controls, persistence requests, ownership and resize")
+parser.add_argument("--scaling-only", action="store_true", help="check Appearance scale bounds, save scope, ownership and size visibility")
 parser.add_argument("--defaults-only", action="store_true", help="check Default Apps layout, chooser and persistence requests")
 options = parser.parse_args()
 if options.frames_only and not options.export_frames: parser.error("--frames-only requires --export-frames")
@@ -182,14 +183,14 @@ elif sys.argv[1:] == ["widgets-state"]:
  with open(os.environ["TUI_WIDGETS"]) as stream: saved=json.load(stream)
  owners=json.loads(os.environ["TUI_WIDGET_OWNERS"])
  print("supported="+os.environ["TUI_WIDGET_SUPPORTED"], "revision="+"a"*64, *[
-  name+"="+(str(saved[name]) if name in ("cardStacks","barBehaviour","barLocation","barStyle","barWidth","oskAccess") else str(saved[name]).lower())+":"+owners.get(name, "symlink" if os.environ["TUI_WIDGET_LINKED"] == "1" else "policy" if name in os.environ["TUI_WIDGET_POLICY"].split(",") else "user")
-  for name in ("notificationToasts","windowSwitcher","cardStacks","barBehaviour","barLocation","barStyle","barWidth","oskAccess")])
+  name+"="+(str(saved[name]) if name in ("cardStacks","barBehaviour","barLocation","barStyle","barWidth","oskAccess","barScale","widgetScale") else str(saved[name]).lower())+":"+owners.get(name, "symlink" if os.environ["TUI_WIDGET_LINKED"] == "1" else "policy" if name in os.environ["TUI_WIDGET_POLICY"].split(",") else "user")
+  for name in ("notificationToasts","windowSwitcher","cardStacks","barBehaviour","barLocation","barStyle","barWidth","oskAccess","barScale","widgetScale")])
 elif sys.argv[1] == "widgets-apply":
  if os.environ["TUI_WIDGET_FAIL"] == "1":
   print("Widget preferences changed; reopen the manager before saving",file=sys.stderr); sys.exit(1)
  saved=dict(field.split("=") for field in sys.argv[3:])
  with open(os.environ["TUI_WIDGETS"]) as stream: previous=json.load(stream)
- with open(os.environ["TUI_WIDGETS"],"w") as stream: json.dump(previous | {name:int(value) if name == "barWidth" else value if name in ("cardStacks","barBehaviour","barLocation","barStyle","oskAccess") else value=="true" for name,value in saved.items()},stream)
+ with open(os.environ["TUI_WIDGETS"],"w") as stream: json.dump(previous | {name:int(value) if name in ("barWidth","barScale","widgetScale") else value if name in ("cardStacks","barBehaviour","barLocation","barStyle","oskAccess") else value=="true" for name,value in saved.items()},stream)
  print("Widget preferences saved; the shipped shell watches this file.")
 elif sys.argv[1:] and sys.argv[1] == "apply": sys.exit(int(os.environ["TUI_APPLY_EXIT"]))
 ''')
@@ -236,7 +237,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
         if auth: (data / "auth.img").write_bytes(b"fixture")
         widgets_state = root / "widgets-state"
         widgets_state.write_text(json.dumps({"notificationToasts": True, "windowSwitcher": True,
-            "cardStacks": "launcher/launcher,background,layout;media/media;audio/audio,bluetooth;network/network;notifications/notifications,clipboard;battery/battery,performance", "barBehaviour": "keyboard", "barLocation": "above", "barStyle": "anchored", "barWidth": 80, "oskAccess": "none"} | (widgets or {})))
+            "cardStacks": "launcher/launcher,background,layout;media/media;audio/audio,bluetooth;network/network;notifications/notifications,clipboard;battery/battery,performance", "barBehaviour": "keyboard", "barLocation": "above", "barStyle": "anchored", "barWidth": 80, "oskAccess": "none", "barScale": 100, "widgetScale": 100} | (widgets or {})))
         hotkey_state = root / "hotkeys-state"
         hotkey_state.write_text(json.dumps({row[0]: row[3] for row in hotkey_rows} | (hotkeys or {})))
         defaults_state = root / "default-apps-state"
@@ -661,8 +662,8 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
                     theme_row = next(index for index, line in enumerate(frame[3:-4], 3)
                                      if "Theme" in line)
                     last_row = next(index for index, line in enumerate(frame[3:-4], 3)
-                                    if "Notifications" in line)
-                    assert frame[theme_row].index("Theme") == frame[last_row].index("Notifications")
+                                    if "Widget size" in line)
+                    assert frame[theme_row].index("Theme") == frame[last_row].index("Widget size")
                     assert frame[theme_row].index("Theme") == 24 + max(0, size[1] - 80) // 2
                     assert abs((theme_row - 4) - (size[0] - 4 - last_row)) <= 1, frame
                 if name in ("theme", "taskbar"):
@@ -966,6 +967,28 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
     if options.startup_only:
         test_startup_page()
         sys.exit(0)
+
+    def test_scaling():
+        for index, name in enumerate(("barScale", "widgetScale")):
+            for value, changes in ((50, left*20), (200, right*20), (147, right)):
+                run(page(1)+down*(6+index)+changes+esc, state(), widgets={name:137}, capture="scaling-"+name+"-"+str(value))
+                assert save_field(name) == str(value)
+                assert all(len(call) == 3 and call[2].startswith(name+"=") for call in saves())
+            for options_ in ({"widget_linked":True}, {"widget_supported":False}, {"widget_policy":"barScale,widgetScale"}):
+                run(page(1)+down*(6+index)+right+esc, state(), **options_)
+                assert not saves()
+        for size in ((24,80), (24,160), (48,80)):
+            run(page(1)+down*7+right+esc, state(), size=size, capture="scaling-appearance")
+            assert save_field("widgetScale") == "110"
+            frame = next(frame.decode().splitlines() for frame in reversed(last_frames)
+                         if b"Widget preferences saved" in frame)
+            assert all(any(label in line for line in frame)
+                       for label in ("Theme", "Topbar size", "Widget size")), (size, frame)
+        print("PASS: independent Appearance scaling, exact custom values, inclusive bounds and ownership")
+
+    if options.scaling_only:
+        test_scaling()
+        sys.exit(0)
     if options.warnings_only:
         test_warnings()
         sys.exit(0)
@@ -1134,6 +1157,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
     for width, changes in ((50,left*40),(100,right*40)):
         run(taskbar+down*3+changes+down*2+enter+esc, state())
         assert save_field("barWidth") == str(width)
+    test_scaling()
     # Notifications saves only the toast bit; Widgets draft persists across pages.
     run(page(1)+down*5+enter+esc, state())
     assert saves()[-1][2:] == ["notificationToasts=false"]
@@ -1172,22 +1196,23 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
         assert not saves()
     run(widgets+b"ns"+esc*2, state(), widget_fail=True)
     assert b"changed" in last_output
-    for name in ("notificationToasts","windowSwitcher","cardStacks","barBehaviour","barLocation","barStyle","barWidth","oskAccess"):
+    for name in ("notificationToasts","windowSwitcher","cardStacks","barBehaviour","barLocation","barStyle","barWidth","oskAccess","barScale","widgetScale"):
         run(esc, state(), widget_owners={name:"invalid"})
         assert b"Invalid" in last_output or b"invalid" in last_output
-    fields = ("notificationToasts","windowSwitcher","cardStacks","barBehaviour","barLocation","barStyle","barWidth","oskAccess")
+    fields = ("notificationToasts","windowSwitcher","cardStacks","barBehaviour","barLocation","barStyle","barWidth","oskAccess","barScale","widgetScale")
     for name in fields:
         owners = {field:"user" if field == name else "policy" for field in fields}
         if name == "notificationToasts": keys = page(1)+down*5+enter+esc
         elif name == "windowSwitcher": keys = widgets+up+b" s"+esc*2
         elif name == "cardStacks": keys = widgets+b"ns"+esc*2
+        elif name in ("barScale", "widgetScale"): keys = page(1)+up+right+esc
         else: keys = taskbar+right+down+enter+esc
         run(keys, state(), widget_owners=owners)
         assert saves(), name
         if name == "notificationToasts": assert save_field(name) == "false"
         elif name == "windowSwitcher": assert save_field(name) == "false"
         elif name == "cardStacks": assert "stack-1/launcher" in save_field(name)
-        else: assert save_field(name) != str({"barBehaviour":"keyboard","barLocation":"above","barStyle":"anchored","barWidth":80,"oskAccess":"none"}[name])
+        else: assert save_field(name) != str({"barBehaviour":"keyboard","barLocation":"above","barStyle":"anchored","barWidth":80,"oskAccess":"none","barScale":100,"widgetScale":100}[name])
     # Taskbar Save must not commit pending card membership, and later Widgets Save keeps it.
     run(widgets+b"n"+tab+up*2+tab+down*4+enter+right+down*5+enter+tab+down*2+tab+b"s"+esc*2, state(), capture="widgets-taskbar-save-scope")
     assert len(saves()) == 2

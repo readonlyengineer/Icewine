@@ -28,7 +28,7 @@ def block(marker):
 
 surface = block('                Rectangle {\n                    id: surface')
 properties = '\n'.join(line for line in native.splitlines() if re.match(
-    r'    readonly property (?:int|bool) (?:barHeight|barGap|barExtent|shadowExtent|fullBar|floatingBar|bottomBar):', line))
+    r'    readonly property (?:real|int|bool) (?:barHeight|barGap|barExtent|shadowExtent|fullBar|floatingBar|bottomBar|barScale|widgetScale):', line))
 def binding(name, text=native):
     match = re.search(r'^ *' + re.escape(name) + r': (.+)$', text, re.M)
     value = match[1]
@@ -43,6 +43,7 @@ def anchors(text):
     return re.search(r'anchors \{[^}]+\}', text)[0]
 overlay = native[native.index('            screen: modelData'):]
 popout = native.split('id: statusPopout')[1]
+transformed_content = native.split('id: widgetContent')[1].split('Bar.StatusPopout')[0]
 qml = '''import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
@@ -70,6 +71,7 @@ ShellRoot {
     property string openedPage: ""
     property bool openedEngaged: false
     property int raiseCount: 0
+    property int engageCount: 0
     QtObject {
         id: testPlayer
         property string trackTitle: "A track with a long title for overflow geometry"
@@ -87,6 +89,7 @@ ShellRoot {
     function raiseMedia() { raiseCount++ }
     function openWidget(page, engaged, screen) { openedPage = page; openedEngaged = engaged }
     __PROPERTIES__
+    __LAYOUT_SCALE__
     property int foreignTop: 0
     property int foreignBottom: 0
     Native.WlrLayershell {
@@ -137,16 +140,25 @@ ShellRoot {
                 width: panel.width
                 height: panel.height - root.foreignTop - root.foreignBottom - panel.reservation
                     - overlayRequest.margins.top - overlayRequest.margins.bottom - aboveInset - belowInset
-            Rectangle {
+            Item {
+                id: widgetContent
+                width: __WIDGET_CONTENT_WIDTH__
+                height: __WIDGET_CONTENT_HEIGHT__
+                scale: __WIDGET_CONTENT_SCALE__
+                transformOrigin: __WIDGET_CONTENT_ORIGIN__
+            Bar.StatusPopout {
                 id: statusPopout
                 readonly property bool shown: __POPOUT_SHOWN__
-                property int backgroundCount: 0
-                property bool backgroundAttention: false
-                implicitHeight: 620
-                width: Math.min(380, panel.width - 16)
+                onEngageRequested: root.engageCount++
+                compositor: root.compositor
+                notificationService: root.notificationService
+                player: root.player
+                backgroundItems: []
+                width: __POPOUT_WIDTH__
                 x: __POPOUT_X__
                 y: __POPOUT_Y__
                 height: __POPOUT_HEIGHT__
+            }
             }
             }
         }
@@ -259,8 +271,8 @@ ShellRoot {
                         layer(WlrLayer.Overlay)
                         wait(1)
                         const barTop = barHost.y + surface.y
-                        const popupTop = input.y + statusPopout.y
-                        verify(location === "bottom" ? popupTop + statusPopout.height <= barTop - 4
+                        const popupTop = input.y + statusPopout.y * root.widgetScale
+                        verify(location === "bottom" ? popupTop + statusPopout.height * root.widgetScale <= barTop - 4
                             : popupTop >= barTop + surface.height + 4)
                         root.ui = State.reduce(root.ui, {type: "open", page: "network", engaged: engaged, screen: "other"})
                         layer(WlrLayer.Top)
@@ -290,9 +302,11 @@ ShellRoot {
                 for (const location of ["above", "top", "bottom"])
                 for (const style of ["anchored", "floating"])
                 for (const percent of [50, 100])
-                for (const zones of [[0, 0], [24, 260]]) {
+                for (const zones of [[0, 0], [24, 260]])
+                for (const barScale of [50, 100, 200])
+                for (const widgetScale of [50, 100, 200]) {
                     Config.Settings.widgetSelections = {barBehaviour: "toggle", barLocation: location,
-                        barStyle: style, barWidth: percent}
+                        barStyle: style, barWidth: percent, barScale: barScale, widgetScale: widgetScale}
                     root.foreignTop = zones[0]; root.foreignBottom = zones[1]
                     root.ui = State.reduce(State.initial(), {type: "press", behaviour: Config.Settings.barBehaviour})
                     wait(1)
@@ -303,6 +317,8 @@ ShellRoot {
                     verify(barRequest.anchors.left && barRequest.anchors.right)
                     compare(barRequest.anchors.top, location !== "bottom")
                     compare(barRequest.anchors.bottom, location === "bottom")
+                    compare(root.barHeight, Math.ceil(38 * barScale / 100))
+                    compare(barContent.scale, barScale / 100)
                     compare(barRequest.exclusiveZone, panel.reservation)
                     fuzzy(surface.width, panel.width * percent / 100, 0.001, "Configured width")
                     fuzzy(surface.x * 2 + surface.width, panel.width, 0.001, "Centred bar")
@@ -313,8 +329,8 @@ ShellRoot {
                     verify(barHost.height >= root.barExtent && barHost.height < panel.height)
                     compare(location === "bottom" ? bottom + root.barGap : top - root.barGap,
                         location === "bottom" ? panel.height - zones[1] : zones[0])
-                    const popupTop = input.y + statusPopout.y
-                    const popupBottom = popupTop + statusPopout.height
+                    const popupTop = input.y + statusPopout.y * root.widgetScale
+                    const popupBottom = popupTop + statusPopout.height * root.widgetScale
                     verify(popupTop >= zones[0] && popupBottom <= panel.height - zones[1])
                     if (location === "bottom") verify(popupBottom <= top - 4)
                     else verify(popupTop >= bottom + 4)
@@ -326,6 +342,57 @@ ShellRoot {
                     compare(input.height, panel.height - zones[0] - zones[1] - input.aboveInset)
                 }
                 root.foreignTop = 0; root.foreignBottom = 0
+            }
+            function scaling_previews(index) {
+                const cases = [[50,50], [100,100], [200,200], [50,200], [200,50], [200,200,640,480], [200,200,800,600]]
+                if (index >= cases.length) { console.log("BAR_GEOMETRY_PASSED"); Qt.quit(); return }
+                panel.width = cases[index][2] ?? 1280; panel.height = cases[index][3] ?? 800
+                Config.Settings.widgetSelections = {barBehaviour: "always", barLocation: "top", barWidth: 80,
+                    barScale: cases[index][0], widgetScale: cases[index][1]}
+                root.ui = State.reduce(State.initial(), {type: "open", page: "audio", engaged: true, screen: "fixture"})
+                wait(250)
+                const card = statusPopout.cardFor("audio")
+                verify(card !== null && card.width > 0 && card.height > 0, "Loaded audio card")
+                const rect = statusPopout.mapToItem(panel, 0, 0, statusPopout.width, statusPopout.height)
+                verify(rect.x >= 0 && rect.y >= root.barHeight, "Popup top bounds " + JSON.stringify(rect))
+                verify(rect.x + rect.width <= panel.width && rect.y + rect.height <= panel.height, "Popup bottom bounds " + JSON.stringify(rect))
+                // Qt applies the same transform to an actual card's pointer/focus target.
+                if (panel.width < 1000) {
+                    const body = card.children.find(item => item.item?.contentHeight !== undefined)?.item
+                    verify(body !== undefined && body.contentHeight > body.height, "Small output retains native scroll content")
+                    mouseDrag(body, body.width - 4, body.height - 10, 0, -body.height / 2, Qt.LeftButton)
+                    wait(150)
+                    verify(body.contentY > 0, "Scaled popup can reach controls below the viewport")
+                }
+                root.openedPage = ""
+                mouseClick(logo, logo.width / 2, logo.height / 2)
+                compare(root.openedPage, "launcher")
+                const before = root.engageCount
+                mouseClick(card.selector, 10, 10)
+                if (root.engageCount !== before + 1) throw new Error("Scaled card click missed: " + index)
+                panel.grabToImage(result => {
+                    verify(result.saveToFile(Quickshell.env("ICEWINE_SCALE_PREVIEWS") + "/bar-" + cases[index][0]
+                        + "-widgets-" + cases[index][1] + "-" + panel.width + "x" + panel.height + "-dpr-" + Quickshell.env("QT_SCALE_FACTOR") + ".png"))
+                    surface.grabToImage(bar => {
+                        verify(bar.saveToFile(Quickshell.env("ICEWINE_SCALE_PREVIEWS") + "/surface-" + cases[index][0]
+                            + "-widgets-" + cases[index][1] + "-" + panel.width + "x" + panel.height + "-dpr-" + Quickshell.env("QT_SCALE_FACTOR") + ".png"))
+                        try { scaling_previews(index + 1) }
+                        catch (error) { console.error(error + "\\n" + error.stack); Qt.exit(1) }
+                    })
+                })
+            }
+            function test_legacy_settings() {
+                Config.Settings.widgetSelections = {barBehaviour: "always", barWidth: 50}
+                root.ui = State.reduce(State.initial(), {type: "open", page: "audio", engaged: true, screen: "fixture"})
+                wait(200)
+                compare(surface.height, 38)
+                compare(barContent.scale, 1)
+                compare(barContent.width, surface.width)
+                compare(widgetContent.scale, 1)
+                verify(Number.isFinite(statusPopout.x) && Number.isFinite(statusPopout.height))
+                verify(statusPopout.width > 0 && statusPopout.height > 0)
+                console.log("BAR_GEOMETRY_PASSED")
+                Qt.quit()
             }
             function test_geometry() {
                 wait(100) // Let the real Settings FileView finish its initial read.
@@ -393,17 +460,32 @@ ShellRoot {
                 wait(50)
                 compare(panel.hoverPage, "media")
                 // Native Flickables expose otherwise overflowing real controls by dragging.
-                Config.Settings.widgetSelections = {barWidth: 50, barStyle: "floating"}
-                panel.width = 640; root.ui = State.reduce(State.initial(), {type: "press", behaviour: Config.Settings.barBehaviour})
-                wait(30)
-                verify(workspaceScroll.contentWidth > workspaceScroll.width)
-                verify(statusScroll.contentWidth > statusScroll.width)
-                mouseDrag(workspaceScroll, workspaceScroll.width - 5, 14, -50, 0, Qt.LeftButton)
-                wait(100)
-                verify(workspaceScroll.contentX > 0, "Workspace controls can be reached by dragging")
-                mouseDrag(statusScroll, statusScroll.width - 5, 14, -50, 0, Qt.LeftButton)
-                wait(100)
-                verify(statusScroll.contentX > 0, "Status controls can be reached by dragging")
+                panel.width = 640
+                for (const scale of [100, 200]) {
+                    Config.Settings.widgetSelections = {barWidth: 50, barStyle: "floating", barScale: scale}
+                    root.ui = State.reduce(State.initial(), {type: "press", behaviour: Config.Settings.barBehaviour})
+                    wait(30)
+                    compare(surface.width, 320)
+                    compare(barContent.scale, scale / 100)
+                    for (const flickable of [workspaceScroll, statusScroll]) {
+                        flickable.contentX = 0
+                        verify(flickable.width > 5 && flickable.contentWidth > flickable.width)
+                        // Send gradual moves in window coordinates so the drag crosses
+                        // Qt's threshold before leaving the small transformed viewport.
+                        const target = window.contentItem
+                        const start = flickable.mapToItem(target, flickable.width - 3, 14)
+                        mouseMove(target, start.x, start.y)
+                        wait(20)
+                        mousePress(target, start.x, start.y, Qt.LeftButton)
+                        for (let offset = 4; offset <= 60; offset += 4) {
+                            mouseMove(target, start.x - offset, start.y)
+                            wait(12)
+                        }
+                        mouseRelease(target, start.x - 60, start.y, Qt.LeftButton)
+                        wait(100)
+                        verify(flickable.contentX > 0, "Bar controls can be reached by dragging at scale " + scale)
+                    }
+                }
                 for (const controller of ["fullWidth", "radialVisible"]) {
                     root[controller] = true
                     wait(1)
@@ -411,14 +493,15 @@ ShellRoot {
                     compare(surface.topLeftRadius, 0); compare(surface.bottomLeftRadius, 0)
                     root[controller] = false
                 }
-                console.log("BAR_GEOMETRY_PASSED")
-                Qt.quit()
+                if (Quickshell.env("ICEWINE_SCALE_PREVIEWS")) scaling_previews(0)
+                else { console.log("BAR_GEOMETRY_PASSED"); Qt.quit() }
             }
         }
     }
 }
 '''
-for key, value in {'TEST_CALL': 'checks.capture_animations(); console.log(\"BAR_GEOMETRY_PASSED\"); Qt.quit()' if '--capture-only' in sys.argv else 'checks.test_geometry()', 'PROPERTIES': properties, 'SURFACE': surface,
+for key, value in {'TEST_CALL': 'checks.capture_animations(); console.log(\"BAR_GEOMETRY_PASSED\"); Qt.quit()' if '--capture-only' in sys.argv else 'Quickshell.env("ICEWINE_TEST_LEGACY_SCALE") ? checks.test_legacy_settings() : checks.test_geometry()', 'PROPERTIES': properties,
+                   'LAYOUT_SCALE': block('    function layoutScale(value)'), 'SURFACE': surface,
                    'EDGE': block('                Item {\n                    id: edge'),
                    'BAR_LAYER': binding('WlrLayershell.layer', bar_window),
                    'BAR_FOCUS': binding('WlrLayershell.keyboardFocus', bar_window),
@@ -440,7 +523,11 @@ for key, value in {'TEST_CALL': 'checks.capture_animations(); console.log(\"BAR_
                    'POPOUT_SHOWN': binding('shown', popout),
                    'HOVER_PAGE': binding('readonly property string hoverPage'),
                    'POPOUT_X': binding('x', popout), 'POPOUT_Y': binding('y', popout),
-                   'POPOUT_HEIGHT': binding('height', popout)}.items():
+                   'POPOUT_HEIGHT': binding('height', popout), 'POPOUT_WIDTH': binding('width', popout),
+                   'WIDGET_CONTENT_WIDTH': binding('width', transformed_content),
+                   'WIDGET_CONTENT_HEIGHT': binding('height', transformed_content),
+                   'WIDGET_CONTENT_SCALE': binding('scale', transformed_content),
+                   'WIDGET_CONTENT_ORIGIN': binding('transformOrigin', transformed_content)}.items():
     qml = qml.replace('__' + key + '__', value)
 for scale in ('1', '1.5'):
     with tempfile.TemporaryDirectory(prefix='icewine-bar-geometry-') as temporary:
@@ -452,6 +539,8 @@ for scale in ('1', '1.5'):
         config = theme_fixture(source, root)
         (root / 'runtime').mkdir(mode=0o700)
         (root / 'shell.qml').write_text(qml)
+        if os.environ.get('ICEWINE_SCALE_PREVIEWS'):
+            Path(os.environ['ICEWINE_SCALE_PREVIEWS'], 'fixture.qml').write_text(qml)
         env = dict(os.environ, QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
                    QT_SCALE_FACTOR=scale,
                    QML_IMPORT_PATH=str(root), XDG_CONFIG_HOME=config, XDG_STATE_HOME=str(root / 'state'),
@@ -459,11 +548,24 @@ for scale in ('1', '1.5'):
                    ICEWINE_WIDGET_POLICY='{}', HYPRLAND_INSTANCE_SIGNATURE='', WAYLAND_DISPLAY='',
                    DBUS_SESSION_BUS_ADDRESS='unix:path=' + str(root / 'no-session-bus'),
                    DBUS_SYSTEM_BUS_ADDRESS='unix:path=' + str(root / 'no-system-bus'))
-        result = subprocess.run(['qs', '-p', str(root), '--no-color'], env=env,
-                                capture_output=True, text=True, timeout=30)
-        output = result.stdout + result.stderr
-        if result.returncode or 'BAR_GEOMETRY_PASSED' not in output or re.search(r'(ReferenceError|TypeError|FAIL!|Cannot assign)', output):
-            raise AssertionError('scale=' + scale + '\n' + output)
+        for legacy in ((False,) if '--capture-only' in sys.argv else (False, True)):
+            if legacy:
+                settings = root / 'config/Settings.qml'
+                # Retained editable Settings can predate the two introduced bindings.
+                contents, count = re.subn(r'^    readonly property real (?:barScale|widgetScale): .+\n',
+                                         '', settings.read_text(), flags=re.M)
+                assert count == 2
+                # The disposable copy may retain a read-only mode from the Nix store.
+                settings.chmod(0o600)
+                settings.write_text(contents)
+                env['ICEWINE_TEST_LEGACY_SCALE'] = '1'
+            else:
+                env.pop('ICEWINE_TEST_LEGACY_SCALE', None)
+            result = subprocess.run(['qs', '-p', str(root), '--no-color'], env=env,
+                                    capture_output=True, text=True, timeout=60)
+            output = result.stdout + result.stderr
+            if result.returncode or 'BAR_GEOMETRY_PASSED' not in output or re.search(r'(ReferenceError|TypeError|FAIL!|Cannot assign)', output):
+                raise AssertionError(f'scale={scale}, legacy settings={legacy}\n' + output)
 if '--capture-only' in sys.argv:
     print('capture: actual bar surface already-closing slide/fade finish immediately; normal transitions, 1x/1.5x pass')
 else:

@@ -251,7 +251,13 @@ def test_onboarding_core():
             main.write_text("-- personal main\n")
             sidecar.write_text("-- personal saved monitor preferences\n")
             (state / "widgets.json").write_text('{"barWidth":81}\n')
+            implementation = config / "quickshell/icewine"
+            implementation.unlink()
+            personal_bar = implementation / "modules/Topbar.qml"
+            personal_bar.parent.mkdir(parents=True)
+            personal_bar.write_text("// personal implementation\n")
             manage.main(["onboarding-prepare"])
+            assert personal_bar.read_text() == "// personal implementation\n"
             assert main.read_text() == "-- personal main\n"
             assert sidecar.read_text() == "-- personal saved monitor preferences\n"
             assert json.loads((state / "widgets.json").read_text()) == {"barWidth": 81}
@@ -464,7 +470,16 @@ with tempfile.TemporaryDirectory(prefix="icewine manager with spaces ") as tempo
     settings.write_bytes((source / "quickshell/config/Settings.qml").read_bytes())
     entry = widget_config / "quickshell/shell.qml"
     entry.write_bytes((source / "quickshell/shell.qml").read_bytes())
-    widget_env = env | {"ICEWINE_WIDGET_SHELLS": str(source / "quickshell/shell.qml"), "XDG_CONFIG_HOME": str(widget_config), "XDG_STATE_HOME": str(widget_saved.parent), "ICEWINE_WIDGET_SETTINGS": str(source / "quickshell/config/Settings.qml"),
+    implementation_files = ("modules/Topbar.qml", "modules/topbar/CardModules.js")
+    shipped_implementation = root / "readonly-implementation"
+    for name in implementation_files:
+        shipped_file = shipped_implementation / name
+        shipped_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / "quickshell" / name, shipped_file)
+        shipped_file.chmod(0o444)
+        assert not shipped_file.stat().st_mode & 0o222
+    (widget_config / "quickshell/icewine").symlink_to(shipped_implementation)
+    widget_env = env | {"ICEWINE_WIDGET_IMPLEMENTATION": str(shipped_implementation), "ICEWINE_WIDGET_SHELLS": str(source / "quickshell/shell.qml"), "XDG_CONFIG_HOME": str(widget_config), "XDG_STATE_HOME": str(widget_saved.parent), "ICEWINE_WIDGET_SETTINGS": str(source / "quickshell/config/Settings.qml"),
                         "ICEWINE_WIDGET_POLICY": "{}"}
     with patch.dict(os.environ, widget_env), patch.object(manage.platform, "freedesktop_os_release", return_value={"ID": "arch"}), \
             patch.object(manage.subprocess, "run", side_effect=AssertionError("widget save ran host command")):
@@ -486,6 +501,50 @@ with tempfile.TemporaryDirectory(prefix="icewine manager with spaces ") as tempo
             "id": "notifications", "modules": ["notifications", "clipboard"]}
         # Custom stack IDs remain arbitrary; only member module IDs are registered.
         assert manage.parse_stacks("screenshot/clipboard") == [{"id": "screenshot", "modules": ["clipboard"]}]
+        # A copied/custom or old implementation must not promise runtime scaling delivery.
+        implementation_link = widget_config / "quickshell/icewine"
+        assert widget_status()["supported"] == "true"
+        implementation_link.unlink()
+        for name in implementation_files:
+            copied_file = implementation_link / name
+            copied_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(shipped_implementation / name, copied_file)
+        topbar = implementation_link / "modules/Topbar.qml"
+        topbar.write_text(topbar.read_text() + "\n// Custom implementation\n")
+        assert (shipped_implementation / "modules/Topbar.qml").read_bytes() == (source / "quickshell/modules/Topbar.qml").read_bytes()
+        status = widget_status()
+        assert status["supported"] == "true" and status["barWidth"] == "80:user"
+        assert all(status[name] == "100:readonly" for name in ("barScale", "widgetScale"))
+        manage.main(["widgets-apply", "revision=" + status["revision"], "barWidth=81"])
+        assert widget_status()["barWidth"] == "81:user"
+        prefs = widget_saved / "widgets.json"
+        before_scale = prefs.read_bytes()
+        try: manage.main(["widgets-apply", "revision=" + widget_status()["revision"], "barScale=150", "barWidth=90"])
+        except ValueError as error: assert "Scale settings require" in str(error)
+        else: raise AssertionError("Custom implementation accepted scale save")
+        assert prefs.read_bytes() == before_scale
+        prefs.unlink()
+        shutil.rmtree(implementation_link)
+        implementation_link.symlink_to(shipped_implementation)
+        for name in ("barScale", "widgetScale"):
+            assert widget_status()[name] == "100:user"
+            for value in (50, 137, 200):
+                before = json.loads((widget_saved / "widgets.json").read_text()) if (widget_saved / "widgets.json").exists() else {}
+                manage.main(["widgets-apply", "revision=" + widget_status()["revision"], f"{name}={value}"])
+                assert widget_status()[name] == f"{value}:user"
+                assert json.loads((widget_saved / "widgets.json").read_text()) == before | {name: value}
+            for value in (49, 201, 50.5, "100", True, None):
+                assert not manage.valid_widget(name, value)
+            for value in ("49", "201", "100.0", "+100", "0100", "true"):
+                try: manage.main(["widgets-apply", "revision=" + widget_status()["revision"], f"{name}={value}"])
+                except ValueError: pass
+                else: raise AssertionError("Invalid scale accepted: " + value)
+            with patch.dict(os.environ, {"ICEWINE_WIDGET_POLICY": json.dumps({name: 137})}):
+                assert widget_status()[name] == "137:policy"
+                try: manage.main(["widgets-apply", "revision=" + widget_status()["revision"], f"{name}=100"])
+                except ValueError: pass
+                else: raise AssertionError("Policy scale overwritten")
+        (widget_saved / "widgets.json").unlink()
         initial = widget_status()
         assert initial["supported"] == "true"
         assert initial["notificationToasts"] == initial["windowSwitcher"] == "true:user"

@@ -12,7 +12,7 @@ const ROWS: &[(&str, &str, &str)] = &[
 ];
 #[derive(Clone, Copy, PartialEq)]
 enum Control { Theme, Preview(usize), Taskbar, Transparency, Layout, Wallpaper, Monitors,
-    Utility(&'static str), Widget(usize), Bar(usize), BarWidth, Back, Card(usize), Stack(usize),
+    Utility(&'static str), Widget(usize), Bar(usize), BarWidth, Scale(usize), Back, Card(usize), Stack(usize),
     GridAction(usize), GridTools, Hotkeys, DefaultRole(usize), DefaultChoice(usize), Startup(usize), Steam, Overwrite, Apply }
 
 const STEAM: &[&str] = &["none", "native", "flatpak"];
@@ -223,8 +223,8 @@ enum Ownership { User, Policy, Readonly }
 
 #[derive(Clone)]
 struct Widgets {
-    enabled: [bool; 2], ownership: [Ownership; 8], supported: bool, revision: String,
-    stacks: Vec<CardStack>, bar: [usize; 4], width: u8,
+    enabled: [bool; 2], ownership: [Ownership; 10], supported: bool, revision: String,
+    stacks: Vec<CardStack>, bar: [usize; 4], width: u8, scales: [u16; 2],
 }
 
 fn widget_command(args: &[String]) -> io::Result<String> {
@@ -251,7 +251,7 @@ impl Widgets {
         let revision = fields.remove("revision").filter(|value| value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit()))
             .ok_or_else(|| io::Error::other("Invalid widget revision"))?.to_owned();
         let mut enabled = [true; 2];
-        let mut ownership = [Ownership::User; 8];
+        let mut ownership = [Ownership::User; 10];
         for (index, (id, _, _)) in WIDGETS.iter().enumerate() {
             let (value, owner) = fields.remove(id).and_then(|value| value.split_once(':'))
                 .ok_or_else(|| io::Error::other("Missing widget state"))?;
@@ -296,8 +296,17 @@ impl Widgets {
             .ok_or_else(|| io::Error::other("Invalid bar width"))?;
         ownership[7] = match owner { "policy" => Ownership::Policy, "readonly" | "symlink" => Ownership::Readonly, "user" => Ownership::User,
             _ => return Err(io::Error::other("Invalid bar width ownership")) };
+        let mut scales = [100; 2];
+        for (index, name) in ["barScale", "widgetScale"].iter().enumerate() {
+            let (value, owner) = fields.remove(name).and_then(|value| value.split_once(':'))
+                .ok_or_else(|| io::Error::other("Missing scale setting"))?;
+            scales[index] = value.parse::<u16>().ok().filter(|scale| (50..=200).contains(scale) && value == scale.to_string())
+                .ok_or_else(|| io::Error::other("Invalid scale setting"))?;
+            ownership[index + 8] = match owner { "policy" => Ownership::Policy, "readonly" | "symlink" => Ownership::Readonly, "user" => Ownership::User,
+                _ => return Err(io::Error::other("Invalid scale ownership")) };
+        }
         if !fields.is_empty() { return Err(io::Error::other("Unknown widget state")); }
-        Ok(Self { enabled, ownership, supported, revision, stacks, bar, width })
+        Ok(Self { enabled, ownership, supported, revision, stacks, bar, width, scales })
     }
 
     fn location(&self, module: usize) -> Option<(usize, usize)> {
@@ -337,6 +346,7 @@ impl Widgets {
         args.extend(BAR_SETTINGS.iter().enumerate().map(|(index, (id, _, choices, _))|
             format!("{id}={}", choices[self.bar[index]])));
         args.push(format!("barWidth={}", self.width));
+        args.extend(["barScale", "widgetScale"].iter().enumerate().map(|(index, name)| format!("{name}={}", self.scales[index])));
         args = args.into_iter().enumerate().filter_map(|(index, value)|
             (index < 2 || value.split_once('=').is_some_and(|(name, _)| fields.contains(&name))).then_some(value)).collect();
         let text = widget_command(&args)?;
@@ -438,8 +448,8 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
     let mut appearance = Appearance::load()?;
     let (mut widgets, mut message) = match Widgets::load() {
         Ok(value) => (value, String::new()),
-        Err(error) => (Widgets { enabled: [true; 2], ownership: [Ownership::Policy; 8], supported: false,
-            revision: String::new(), stacks: Vec::new(), bar: [0; 4], width: 80 }, error.to_string()),
+        Err(error) => (Widgets { enabled: [true; 2], ownership: [Ownership::Policy; 10], supported: false,
+            revision: String::new(), stacks: Vec::new(), bar: [0; 4], width: 80, scales: [100; 2] }, error.to_string()),
     };
     let mut hot_settings = match HotkeySettings::load() {
         Ok(value) => value,
@@ -536,7 +546,9 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                     else { ViewRow { label: "Wallpaper".into(), value: "Yazi Unavailable".into(), control: Control::Wallpaper, enabled: false } },
                     row("Default layout", display_name(LAYOUTS[appearance.layout]), Control::Layout, !appearance.readonly[4]),
                     row("Taskbar", "Configure…".into(), Control::Taskbar, true),
-                    row("Notifications", tick(widgets.enabled[0]), Control::Widget(0), editable(0))];
+                    row("Notifications", tick(widgets.enabled[0]), Control::Widget(0), editable(0)),
+                    row("Topbar size", format!("{:.2}×", widgets.scales[0] as f64 / 100.0), Control::Scale(0), editable(8)),
+                    row("Widget size", format!("{:.2}×", widgets.scales[1] as f64 / 100.0), Control::Scale(1), editable(9))];
             }
             let mut controls: Vec<Control> = rows.iter().filter(|row| row.enabled).map(|row| row.control).collect();
             if page == 3 && subpage == 0 {
@@ -795,7 +807,7 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                         if page == 0 && subpage == 0 && matches!(value.control, Control::Steam | Control::Overwrite) { offset += 1; }
                         let parts: Vec<_> = value.label.split('\t').collect();
                         let plain_value = value.value.strip_suffix(" - Read Only").unwrap_or(&value.value);
-                        let mut displayed = if matches!(value.control, Control::Steam | Control::Utility("handheld") | Control::Transparency | Control::Layout | Control::Bar(_) | Control::BarWidth) {
+                        let mut displayed = if matches!(value.control, Control::Steam | Control::Utility("handheld") | Control::Transparency | Control::Layout | Control::Bar(_) | Control::BarWidth | Control::Scale(_)) {
                             format!("‹ {plain_value} ›")
                         } else if value.enabled && matches!(value.control, Control::Theme | Control::Wallpaper | Control::Taskbar) {
                             format!("{plain_value}  ›")
@@ -828,7 +840,15 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                     let selected_row = rows.iter().take(row_count).position(|row| row.control == current).unwrap_or(0);
                     let available = list_bottom.saturating_sub(top);
                     if page == 1 && subpage == 0 {
-                        top += available.saturating_sub(offset.saturating_sub(1)) / 2;
+                        let mut height = offset.saturating_sub(1);
+                        if height > available {
+                            // Keep all Appearance settings visible when a save message takes rows.
+                            for (index, (y, _, _)) in laid_out.iter_mut().enumerate() {
+                                *y -= index as u16;
+                            }
+                            height = offset.saturating_sub(row_count as u16);
+                        }
+                        top += available.saturating_sub(height) / 2;
                     }
                     let scroll = if let Some((y, height, _)) = laid_out.get(selected_row) {
                         (y + height).saturating_sub(available)
@@ -1130,6 +1150,13 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                 }
                 Control::Bar(index) => { if index == 0 { taskbar.bar[0] = if taskbar.bar[0] == 3 { if forward { 0 } else { 2 } } else { (taskbar.bar[0] + if forward { 1 } else { 2 }) % 3 }; } else { cycle(&mut taskbar.bar[index], BAR_SETTINGS[index].2.len(), forward); } },
                 Control::BarWidth => taskbar.width = if forward { (taskbar.width + 1).min(100) } else { taskbar.width.saturating_sub(1).max(50) },
+                Control::Scale(index) => {
+                    let previous = widgets.scales[index];
+                    widgets.scales[index] = if forward { (previous + 10).min(200) } else { previous.saturating_sub(10).max(50) };
+                    message = match widgets.save_subset(&[if index == 0 { "barScale" } else { "widgetScale" }]) {
+                        Ok(text) => text, Err(error) => { widgets.scales[index] = previous; error.to_string() }
+                    };
+                }
                 Control::Widget(0) => { widgets.enabled[0] = !widgets.enabled[0]; message = match widgets.save_subset(&["notificationToasts"]) { Ok(text) => text, Err(error) => { widgets.enabled[0] = !widgets.enabled[0]; error.to_string() } }; },
                 Control::Steam => { let previous = *steam; cycle(steam, 3, forward); if previous == 0 { selected.insert("gamescope", true); } if *steam == 0 { selected.insert("gamescope", false); } if !handheld_available(*steam, selected) { selected.insert("handheld", false); } },
                 Control::Utility(id) => { selected.insert(id, !selected[id]); if !handheld_available(*steam, selected) { selected.insert("handheld", false); } },

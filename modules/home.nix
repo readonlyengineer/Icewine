@@ -158,6 +158,7 @@ let
       export ICEWINE_GTK_ENABLE=${if cfg.gtk.enable then "true" else "false"}
       export ICEWINE_THEME_SKIP=${lib.escapeShellArg (lib.concatStringsSep ":" skippedThemeFiles)}
       export ICEWINE_WIDGET_SHELLS=${../quickshell/shell.qml}:${../quickshell/deck/shell.qml}
+      export ICEWINE_WIDGET_IMPLEMENTATION=${../quickshell}
       export ICEWINE_WIDGET_SETTINGS=${../quickshell/config/Settings.qml}
       export ICEWINE_WIDGET_POLICY=${lib.escapeShellArg (builtins.toJSON cfg.widgets)}
       export XDG_CONFIG_HOME=''${XDG_CONFIG_HOME:-${configHome}}

@@ -74,13 +74,16 @@ def selections(state):
     return theme.setting_readonly(path), saved | {"login": False}
 
 
-WIDGETS = ("notificationToasts", "windowSwitcher", "cardStacks", "barBehaviour", "barLocation", "barStyle", "barWidth", "oskAccess")
+SCALE_FIELDS = ("barScale", "widgetScale")
+WIDGETS = ("notificationToasts", "windowSwitcher", "cardStacks", "barBehaviour", "barLocation", "barStyle", "barWidth", "oskAccess", *SCALE_FIELDS)
 BAR_CHOICES = {"barBehaviour": ("keyboard", "keyboard-mouse", "toggle", "always"),
                "barLocation": ("above", "top", "bottom"), "barStyle": ("anchored", "floating"),
                "oskAccess": ("none", "launcher", "topbar")}
 
 
 def valid_widget(name, value):
+    if name in SCALE_FIELDS:
+        return type(value) is int and 50 <= value <= 200
     if name == "barWidth":
         return type(value) is int and 50 <= value <= 100
     if name == "cardStacks":
@@ -89,6 +92,8 @@ def valid_widget(name, value):
 
 
 def widget_default(name):
+    if name in SCALE_FIELDS:
+        return 100
     if name == "barWidth":
         return 80
     return BAR_CHOICES[name][0] if name in BAR_CHOICES else CARD_DEFAULTS if name == "cardStacks" else True
@@ -165,14 +170,33 @@ def widget_state(config, state):
     return saved, policy, supported, revision
 
 
+def scale_supported(config):
+    implementation = config / "quickshell/icewine"
+    shipped = Path(os.environ.get("ICEWINE_WIDGET_IMPLEMENTATION", "/usr/share/icewine/quickshell"))
+    try:
+        return all((implementation / name).is_file() and (shipped / name).is_file()
+                   and (implementation / name).read_bytes() == (shipped / name).read_bytes()
+                   for name in ("modules/Topbar.qml", "modules/topbar/CardModules.js"))
+    except OSError:
+        return False
+
+
 def widgets(argv, config, state):
     saved, policy, supported, revision = widget_state(config, state)
     readonly = theme.setting_readonly(state / "widgets.json")
     if argv == ["widgets-state"]:
-        print("supported=" + str(supported).lower(), "revision=" + revision, *[
-            f"{name}={stack_text(value) if name == 'cardStacks' else str(value).lower()}:{'policy' if policy.get(name) is not None else 'readonly' if readonly else 'user'}"
-            for name in WIDGETS
-            for value in [policy[name] if policy.get(name) is not None else saved.get(name, widget_default(name))]])
+        readonly_scale = not (supported and scale_supported(config))
+        fields = []
+        for name in WIDGETS:
+            value = policy.get(name)
+            if value is not None:
+                owner = "policy"
+            else:
+                value = saved.get(name, widget_default(name))
+                owner = "readonly" if readonly or (name in SCALE_FIELDS and readonly_scale) else "user"
+            text = stack_text(value) if name == "cardStacks" else str(value).lower()
+            fields.append(f"{name}={text}:{owner}")
+        print("supported=" + str(supported).lower(), "revision=" + revision, *fields)
         return
     theme.setting_target(state / "widgets.json")
     if len(argv) < 3 or argv[1] != "revision=" + revision:
@@ -180,15 +204,19 @@ def widgets(argv, config, state):
     fields = {}
     for field in argv[2:]:
         name, separator, value = field.partition("=")
-        if not separator or name in fields or name not in WIDGETS or (name not in ("cardStacks", "barWidth", *BAR_CHOICES) and value not in {"true", "false"}):
+        if not separator or name in fields or name not in WIDGETS or (name not in ("cardStacks", "barWidth", *SCALE_FIELDS, *BAR_CHOICES) and value not in {"true", "false"}):
             raise ValueError("invalid widget request")
         if name == "barWidth" and not re.fullmatch(r"(?:[5-9][0-9]|100)", value):
             raise ValueError("invalid bar width request")
-        fields[name] = int(value) if name == "barWidth" else parse_stacks(value) if name == "cardStacks" else value if name in BAR_CHOICES else value == "true"
+        if name in SCALE_FIELDS and not re.fullmatch(r"(?:[5-9][0-9]|1[0-9]{2}|200)", value):
+            raise ValueError("invalid scale request")
+        fields[name] = int(value) if name in ("barWidth", *SCALE_FIELDS) else parse_stacks(value) if name == "cardStacks" else value if name in BAR_CHOICES else value == "true"
         if not valid_widget(name, fields[name]):
             raise ValueError("invalid widget request")
     if not fields or not supported:
-        raise ValueError("widget settings unavailable; restore shipped Settings.qml through Installer")
+        raise ValueError("widget settings unavailable; restore shipped shell and Settings.qml through Installer")
+    if any(name in fields for name in SCALE_FIELDS) and not scale_supported(config):
+        raise ValueError("Scale settings require the shipped Topbar and CardModules")
     if any(policy.get(name) is not None and fields[name] != policy[name] for name in fields):
         raise ValueError("Nix widget policy changed; reopen the manager")
     # Re-read under the existing defaults lock; preserve values owned by policy.
