@@ -898,6 +898,8 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
             run(opening+enter+esc*2, state(), size=size, default_apps=['']*8, default_empty=True, capture="default-empty")
             assert 'No installed applications found.' in '\n'.join(frame_for('Default Apps / Browser'))
             run(opening+enter+esc*2, state(), size=size, default_readonly=(0,2,3,4,5,6,7), capture="default-readonly")
+            assert all_last_calls.count(["default-apps-init"]) == 1
+            assert all_last_calls.index(["default-apps-init"]) < all_last_calls.index(["default-apps-state"])
             assert 'Default Apps / Terminal' in last_output.decode()
             assert 'Read Only' in '\n'.join(frame_for('Default Apps'))
         chooser_col = browser_col + 1

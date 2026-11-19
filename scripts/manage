@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Backend for explicit manager Apply; deployment shares the theme helpers."""
+from contextlib import nullcontext
 import fcntl
 import hashlib
 import importlib.machinery
@@ -478,7 +479,7 @@ def prepare_onboarding(config, data, state):
     print("Prepared missing core defaults; existing personal files and utility selections are preserved.")
 
 
-def apply(selected, overwrite, readonly, previous, config, data, state):
+def apply(selected, overwrite, readonly, previous, config, data, state, *, defaults_lock=None):
     if readonly and selected != previous:
         raise ValueError("utility selections are read-only (host policy or symlink)")
     if not readonly and platform.freedesktop_os_release().get("ID") not in {"arch", "cachyos"}:
@@ -587,14 +588,7 @@ def apply(selected, overwrite, readonly, previous, config, data, state):
                     print("Pending: personal Neovim config preserved; Overwrite can replace regular init.lua files, while symlinks remain read-only.", file=sys.stderr)
                 if app in theme.APPS and theme.APPS[app]:
                     theme.install_links(config, state, overwrite, app)
-        if selected["filemanager"] and not readonly:
-            if any(theme.symlinked(config / name) for name in ("mimeapps.list", "mimeapps.list.new")):
-                print(f"read-only symlink: preserved {config / 'mimeapps.list'}", file=sys.stderr)
-            elif not any(default_ini(default_read(path)).get("Default Applications", "inode/directory", fallback="").strip("; ")
-                         for path in default_paths(config, data)[0]):
-                # Initialise only when no explicit XDG directory default exists.
-                run(["xdg-mime", "default", "icewine-yazi.desktop", "inode/directory"],
-                    env=dict(os.environ, XDG_CURRENT_DESKTOP="X-Generic", DE="generic", XDG_UTILS_INSTALL_MODE="user"))
+        default_apps_initialize(selected, config, data, state, defaults_lock=defaults_lock)
         if selected["desktop"] and os.environ.get("ICEWINE_GTK_ENABLE", "true") != "false":
             theme.install_gtk_theme(config, theme_id)
         if not readonly and changed:
@@ -644,7 +638,7 @@ def apply(selected, overwrite, readonly, previous, config, data, state):
         print("Experimental Arch/CachyOS: installed-session and device qualification remain pending.")
 
 
-# Default Apps edits standard user preferences only; utility Apply is independent.
+# Default Apps edits standard user preferences only; utility checkboxes guide initial selection.
 DEFAULT_ROLES = ("Browser", "Terminal", "File manager", "Text files", "PDFs", "Images", "Videos", "Audio")
 DEFAULT_MIMES = (
     ("x-scheme-handler/http", "x-scheme-handler/https", "text/html"), (),
@@ -712,6 +706,9 @@ def default_inventory(roots):
             if (entry.get("Type") != "Application" or entry.get("Hidden") == "true"
                     or not entry.get("Name") or not (entry.get("Exec") or entry.get("DBusActivatable") == "true")
                     or (entry.get("TryExec") and not shutil.which(entry["TryExec"]))):
+                continue
+            # Arch ships these entries even without their optional utility packages.
+            if identifier == "icewine-yazi.desktop" and not all(shutil.which(tool) for tool in ("yazi", "xdg-terminal-exec")):
                 continue
             name = re.sub(r"\\([sntr\\])", lambda m: {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}[m[1]], entry["Name"])
             name = "".join(c if c.isprintable() else " " for c in name)
@@ -847,7 +844,7 @@ def default_terminal_id():
             return ""
 
 
-def default_apps_state(config, data):
+def default_apps_state(config, data, *, query_terminal=True):
     paths, users, terminals, terminal_users, roots = default_paths(config, data)
     apps, aliases = default_inventory(roots)
     raw = {path: default_read(path) for path in dict.fromkeys([*paths, *terminals])}
@@ -864,12 +861,15 @@ def default_apps_state(config, data):
                 break  # Lower directories cannot change the winning desktop entry.
         return canonical(mime) in {canonical(value) for value in apps[identifier]["mimes"]}
     def configured(mime):
+        missing = ""
         for _, document in documents:
             ids = [value for value in document.get("Default Applications", mime, fallback="").split(";") if value]
-            if ids:
-                identifier = ids[0]
-                return identifier, identifier in apps and supported(identifier, mime)
-        return "", False
+            for identifier in ids:
+                if identifier in apps and supported(identifier, mime):
+                    return identifier, True
+            if ids and not missing:
+                missing = ids[0]
+        return missing, False
     values = [[configured(mime) for mime in group] for group in DEFAULT_MIMES]
     browser = values[0][0][0] if len(set(values[0])) == 1 and values[0][0][1] else ""
     digest = hashlib.sha256()
@@ -894,14 +894,19 @@ def default_apps_state(config, data):
         choices = [(identifier, name + (" (" + identifier + ")" if counts[name] > 1 else "")) for identifier, name in choices]
         choices.sort(key=lambda pair: (pair[1].casefold(), pair[0]))
         current, label = "", "Not set"
+        established = any(valid for _, valid in values[index])
         if index == 1:
             ids = [line.strip() for path in terminals for line in raw[path].decode("utf-8").splitlines()
                    if line.strip() and not line.strip().startswith(("#", "+", "-", "/"))]
-            current = ids[0] if ids else ""
-            if not current and terminal_tool:
+            def terminal_valid(identifier):
+                base, _, action = identifier.partition(":")
+                return base in apps and apps[base]["terminal"] and (not action or action in apps[base]["actions"])
+            current = next((identifier for identifier in ids if terminal_valid(identifier)), ids[0] if ids else "")
+            if not current and terminal_tool and query_terminal:
                 current = default_terminal_id()
             base, _, action = current.partition(":")
-            valid = base in apps and apps[base]["terminal"] and (not action or action in apps[base]["actions"])
+            valid = terminal_valid(current)
+            established = bool(ids) and valid
             label = (apps[base]["name"] + (" / " + action if action else "")) if valid else "Missing: " + current if current else "Not set"
             if current and action and valid:
                 choices.insert(0, (current, label))
@@ -922,11 +927,44 @@ def default_apps_state(config, data):
                 current, label = "@browser", "Default (browser)"
         choices.append(("@unset", "Not set"))
         result.append({"label": label, "current": "" if mixed else current or "@unset", "readonly": readonly,
-                       "choices": choices, "revision": revision, "browser": browser})
+                       "choices": choices, "revision": revision, "browser": browser, "established": established})
     return result
 
 
-def default_apps(argv, config, data, state):
+def default_apps_initialize(selected, config, data, state, *, defaults_lock=None):
+    # Only these roles have an Icewine-configured utility; Browser/PDF use discovery.
+    managed = {1: ("terminal", "kitty.desktop"), 2: ("filemanager", "icewine-yazi.desktop"),
+               3: ("texteditor", "nvim.desktop"), 5: ("media", "imv.desktop"),
+               6: ("media", "org.videolan.VLC.desktop"), 7: ("media", "org.videolan.VLC.desktop")}
+    try:
+        skipped = set(default_read(state / "defaults-unset").split())
+        roles = default_apps_state(config, data, query_terminal=False)
+        for index in range(len(roles)):
+            role = roles[index]
+            if role["readonly"] or role["established"] or str(index).encode() in skipped:
+                continue
+            choices = [identifier for identifier, _ in role["choices"] if not identifier.startswith("@")]
+            if not choices:
+                continue
+            choice = choices[0]
+            if len(choices) > 1 and index in managed:
+                feature, preferred = managed[index]
+                if selected[feature] and preferred in choices:
+                    choice = preferred
+            try:
+                saved = default_apps(["default-apps-apply", role["revision"], str(index), choice],
+                                     config, data, state, defaults_lock=defaults_lock, automatic=True)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                print(f"Pending: automatic default for {DEFAULT_ROLES[index]}: {error}", file=sys.stderr)
+            else:
+                if saved:
+                    # Each save changes the shared revision used by subsequent roles.
+                    roles = default_apps_state(config, data, query_terminal=False)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Pending: automatic default applications: {error}", file=sys.stderr)
+
+
+def default_apps(argv, config, data, state, *, defaults_lock=None, automatic=False):
     if argv == ["default-apps-state"]:
         for index, role in enumerate(default_apps_state(config, data)):
             encode = lambda value: value.encode("utf-8").hex()
@@ -941,10 +979,19 @@ def default_apps(argv, config, data, state):
     lock_path = state / "defaults.lock"
     theme.writable(lock_path)
     state.mkdir(parents=True, exist_ok=True)
-    with os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as lock:
+    # Utilities Apply already owns this descriptor; reuse it without closing it.
+    with (nullcontext(defaults_lock) if defaults_lock is not None else
+          os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+")) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         index, choice = int(argv[2]), argv[3]
-        role = default_apps_state(config, data)[index]
+        unset_path = state / "defaults-unset"
+        unset_before = default_snapshot(unset_path)
+        unset_raw = unset_before[4] if unset_before else b""
+        unset_roles = set(unset_raw.split())
+        role_id = argv[2].encode()
+        if automatic and role_id in unset_roles:
+            return False
+        role = default_apps_state(config, data, query_terminal=not automatic)[index]
         if role["revision"] != argv[1]:
             raise ValueError("Default applications changed; reopen the chooser before saving")
         if role["readonly"]:
@@ -985,14 +1032,22 @@ def default_apps(argv, config, data, state):
                 if (before[4] if before else b"") != raw:
                     raise ValueError("Default applications changed before saving")
                 edits.append((path, before, contents))
+        if not automatic and (choice == "@unset") != (role_id in unset_roles):
+            if choice == "@unset":
+                unset_roles.add(role_id)
+            else:
+                unset_roles.discard(role_id)
+            edits.append((unset_path, unset_before, b"".join(value + b"\n" for value in sorted(unset_roles))))
         def current():
-            if default_apps_state(config, data)[index]["revision"] != role["revision"]:
+            if default_apps_state(config, data, query_terminal=not automatic)[index]["revision"] != role["revision"]:
                 raise ValueError("Default applications changed before saving")
         def selected_terminal():
             if index == 1 and choice != "@unset" and default_terminal_id() != choice:
                 raise ValueError("Terminal helper could not select this application")
         default_commit(edits, before_commit=current, after_commit=selected_terminal)
-        print("Default application saved")
+        if not automatic:
+            print("Default application saved")
+        return True
 
 
 def main(argv):
@@ -1000,6 +1055,10 @@ def main(argv):
     state = theme.xdg("XDG_STATE_HOME", ".local/state") / "icewine"
     if argv and argv[0] in {"default-apps-state", "default-apps-apply"}:
         default_apps(argv, config, data, state)
+        return
+    if argv == ["default-apps-init"]:
+        _, selected = selections(state)
+        default_apps_initialize(selected, config, data, state)
         return
     if argv == ["hotkeys-state"]:
         hotkeys(argv, state)
@@ -1103,7 +1162,7 @@ def main(argv):
             widgets(argv, config, state)
             return
         readonly, previous = selections(state)
-        apply(selected, overwrite, readonly, previous, config, data, state)
+        apply(selected, overwrite, readonly, previous, config, data, state, defaults_lock=lock)
 
 
 if __name__ == "__main__":

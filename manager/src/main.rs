@@ -431,6 +431,11 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
             HotkeySettings { actions: Vec::new(), values: Vec::new(), revision: String::new(), readonly: true, live: false }
         }
     };
+    match widget_command(&["default-apps-init".into()]) {
+        Ok(text) if !text.trim().is_empty() => message = text.trim().into(),
+        Err(error) => message = error.to_string(),
+        _ => {}
+    }
     let mut default_settings: Option<Vec<DefaultApp>> = None;
     let mut default_chooser: Option<usize> = None;
     let mut default_row = 0usize;

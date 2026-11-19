@@ -434,7 +434,8 @@ with tempfile.TemporaryDirectory(prefix="icewine manager with spaces ") as tempo
     (defaults / "data/wallpapers/default.jpg").write_bytes(b"\xff\xd8binary wallpaper")
     config, data, state = (root / name for name in ("config", "data", "state/icewine"))
     env = dict(HOME=str(root), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(data),
-               XDG_STATE_HOME=str(state.parent), ICEWINE_DEFAULT_FILES=str(defaults),
+               XDG_STATE_HOME=str(state.parent), XDG_CONFIG_DIRS=str(root / "system-config"),
+               XDG_DATA_DIRS=str(root / "system-data"), ICEWINE_DEFAULT_FILES=str(defaults),
                ICEWINE_THEME_ASSETS=str(source / "theme/assets"), ICEWINE_THEME_POLICY="")
     false = dict.fromkeys(manage.FEATURES, False) | {"steam": "none"}
     def apply(features=(), overwrite=False, readonly=False, steam="none"):
@@ -940,7 +941,10 @@ with tempfile.TemporaryDirectory(prefix="icewine manager with spaces ") as tempo
                     assert json.loads((state / "applied.json").read_text()) == selected
                     with patch.dict(os.environ, env), patch.object(manage.platform, "freedesktop_os_release", return_value={"ID":"arch"}):
                         assert manage.selections(state)[1] == selected
-    # Media changes never rewrite existing MIME preferences, even with overwrite.
+    # Media changes preserve usable explicit MIME preferences, even with overwrite.
+    for name, mime_type in (("personal.desktop", "image/png"), ("personal-video.desktop", "video/mp4")):
+        (data / "applications" / name).write_text(
+            "[Desktop Entry]\nType=Application\nName=Personal\nExec=personal %U\nMimeType=" + mime_type + ";\n")
     mime = config / "mimeapps.list"
     original_mime = mime.read_bytes() if mime.exists() else None
     preferences = b"[Default Applications]\nimage/png=personal.desktop;\nvideo/mp4=personal-video.desktop;\n"
@@ -956,6 +960,8 @@ with tempfile.TemporaryDirectory(prefix="icewine manager with spaces ") as tempo
         apply()
         assert json.loads((state / "manage.json").read_text()) == false
         assert json.loads((state / "applied.json").read_text()) == false
+    for name in ("personal.desktop", "personal-video.desktop"):
+        (data / "applications" / name).unlink()
     if original_mime is None: mime.unlink()
     else: mime.write_bytes(original_mime)
     # Native package, remote and app failures must not record false success.
@@ -1113,8 +1119,9 @@ with tempfile.TemporaryDirectory(prefix="icewine manager with spaces ") as tempo
     assert not (config / "nano/nanorc").exists()
     with patch.object(manage.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as commands:
         apply(("filemanager",))
-        assert commands.call_args_list[-1].args[0] == ["xdg-mime", "default", "icewine-yazi.desktop", "inode/directory"]
-        assert commands.call_args_list[-1].kwargs["env"]["XDG_CURRENT_DESKTOP"] == "X-Generic"
+        # Mocked package installation does not supply a usable desktop entry.
+        assert not any(call.args[0][0] == "xdg-mime" for call in commands.call_args_list)
+        assert not mime.exists()
     mime_source = root / "home-manager-mimeapps.list"
     mime_source.write_text("[Default Applications]\nimage/png=imv.desktop;\n")
     mime = config / "mimeapps.list"

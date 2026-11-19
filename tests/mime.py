@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Exercise real generic XDG tools and the real Apply boundary in an isolated home."""
 import importlib.machinery
+import io
 import json
 import os
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,8 +25,8 @@ importlib.machinery.SourceFileLoader(manage.__name__, manage.__file__).exec_modu
 def test_default_apps():
     with tempfile.TemporaryDirectory(prefix="icewine default apps ", dir="/tmp") as directory:
         root = Path(directory)
-        config, data, system, commands, state = (root / name for name in ("config", "data", "system", "bin", "state"))
-        for path in (config, data / "applications", system / "applications", commands):
+        config, data, system, commands, state = (root / name for name in ("config", "data", "system", "bin", "state/icewine"))
+        for path in (config, data / "applications", system / "applications", commands, state):
             path.mkdir(parents=True)
         terminal = commands / "xdg-terminal-exec"
         terminal.write_text(f'#!{sys.executable}\n' + '''import os,sys
@@ -40,7 +43,7 @@ print(chosen[0] if chosen else "terminal.desktop")
         exports = root / "flatpak/exports/share/applications"
         exports.mkdir(parents=True)
         env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(config), XDG_CONFIG_DIRS=str(root / "empty"),
-                   XDG_DATA_HOME=str(data), XDG_DATA_DIRS=str(system) + ":" + str(exports.parent), XDG_STATE_HOME=str(state),
+                   XDG_DATA_HOME=str(data), XDG_DATA_DIRS=str(system) + ":" + str(exports.parent), XDG_STATE_HOME=str(state.parent),
                    XDG_CURRENT_DESKTOP="Icewine:Hyprland", XDG_CACHE_HOME=str(root / "user-cache"),
                    USER_CACHE_EXAMPLE=str(root / "user-cache"), PATH=str(commands) + ":" + os.environ["PATH"])
         def entry(identifier, mimes=(), extra="", directory=system / "applications", name=None):
@@ -284,8 +287,7 @@ print(chosen[0] if chosen else "terminal.desktop")
             for name in ("config", "data"): (defaults / name).mkdir(parents=True)
             previous = dict.fromkeys(manage.FEATURES, False) | {"steam": "none", "filemanager": True}
             selected = previous | {"terminal": True}
-            from contextlib import ExitStack
-            def utilities(overwrite=False):
+            def utilities(overwrite=False, *, choices=selected):
                 (state / "applied.json").write_text(json.dumps(previous))
                 with ExitStack() as stack:
                     stack.enter_context(patch.dict(os.environ, ICEWINE_DEFAULT_FILES=str(defaults)))
@@ -297,28 +299,61 @@ print(chosen[0] if chosen else "terminal.desktop")
                     stack.enter_context(patch.object(manage.theme, "render_readonly", return_value=True))
                     stack.enter_context(patch.object(manage.theme, "install_defaults"))
                     stack.enter_context(patch.object(manage.theme, "install_links"))
-                    manage.apply(selected, overwrite, False, previous, config, data, state)
-                return [call.args[0] for call in commands.call_args_list if call.args[0][:2] == ["xdg-mime", "default"]]
-            before = generic.read_bytes()
-            assert not utilities() and not utilities(overwrite=True)
-            assert generic.read_bytes() == before and roles()[2]["label"] == "Browser with spaces Ω"
-            # Preserve explicit defaults at every supported XDG level, including stale IDs.
-            for location in mime_paths:
-                for path in mime_paths:
-                    contents = saved_mime[path] or b""
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(manage.default_edit(contents, "Default Applications", {"inode/directory": None}))
-                location.write_text("# personal source\n[Default Applications]\ninode/directory=missing-personal.desktop;\napplication/zip=keep.desktop;\n")
-                before = {path: path.read_bytes() for path in mime_paths}
-                assert not utilities(), location
-                assert all(path.read_bytes() == contents for path, contents in before.items()), location
-            # Only a genuinely unconfigured directory role gets the onboarding default.
+                    # Exercise the real outer Apply lock and nested discovered-role save.
+                    def timed_out(signum, frame):
+                        raise TimeoutError("Utilities Apply blocked while initializing defaults")
+                    old_handler = signal.signal(signal.SIGALRM, timed_out)
+                    signal.alarm(10)
+                    try:
+                        manage.main(["apply", *[f"{name}={str(value).lower()}" for name, value in choices.items()],
+                                     "overwrite=" + str(overwrite).lower()])
+                    finally:
+                        signal.alarm(0)
+                        signal.signal(signal.SIGALRM, old_handler)
+                return [call.args[0] for call in commands.call_args_list]
+            def without_xdg_mime(overwrite=False):
+                assert not any(argv[:2] == ["xdg-mime", "default"] for argv in utilities(overwrite))
+            without_xdg_mime()
+            without_xdg_mime(overwrite=True)
+            assert roles()[2]["label"] == "Browser with spaces Ω"
+            assert "application/zip=archive.desktop;" in generic.read_text()
+            # Utilities Apply now uses discovered choices, never inventing a Yazi entry.
             for path in mime_paths:
-                path.write_bytes(manage.default_edit(path.read_bytes(), "Default Applications", {"inode/directory": None}))
-            assert utilities() == [["xdg-mime", "default", "icewine-yazi.desktop", "inode/directory"]]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(manage.default_edit(manage.default_read(path), "Default Applications", {"inode/directory": None}))
+            without_xdg_mime()
+            assert roles()[2]["current"] in dict(roles()[2]["choices"])
+            assert roles()[2]["current"] != "icewine-yazi.desktop"
             for path, contents in saved_mime.items():
                 if contents is None: path.unlink()
                 else: path.write_bytes(contents)
+            # Incidental defaults failures must neither interrupt runtime recovery nor
+            # prevent writing the selected utilities through the real Apply entry point.
+            runtime_choices = selected | {"steam": "native"}
+            runtime = ["systemctl", "--user"]
+            real_run = subprocess.run
+            def active_command(argv, **kwargs):
+                if argv[:2] == runtime:
+                    return subprocess.CompletedProcess(argv, 0)
+                return real_run(argv, **kwargs)
+            def assert_runtime_apply():
+                commands = utilities(choices=runtime_choices)
+                assert runtime + ["stop", "icewine-session.target"] in commands
+                assert runtime + ["start", "icewine-session.target"] in commands
+                assert json.loads((state / "applied.json").read_text()) == runtime_choices
+            prior = manage.default_read(generic)
+            invalid = b"[Invalid Preference"
+            generic.write_bytes(invalid)
+            with patch.object(subprocess, "run", side_effect=active_command), redirect_stderr(io.StringIO()) as warning:
+                assert_runtime_apply()
+            assert "Pending: automatic default applications: Invalid desktop preference file" in warning.getvalue()
+            assert generic.read_bytes() == invalid
+            generic.write_bytes(prior)
+            terminal_preferences.unlink()
+            with patch.object(subprocess, "run", side_effect=active_command), patch.object(manage, "default_terminal_id", return_value="wrong-terminal.desktop"), redirect_stderr(io.StringIO()) as warning:
+                assert_runtime_apply()
+            assert "Pending: automatic default for Terminal:" in warning.getvalue()
+            assert not terminal_preferences.exists()
             # A missing terminal helper blocks only Terminal, never installs one.
             terminal.unlink()
             with patch.dict(os.environ, PATH=str(commands)):
@@ -327,8 +362,6 @@ print(chosen[0] if chosen else "terminal.desktop")
             apply(3, "browser.desktop")
             fails(lambda: apply(3, "unlisted.desktop"), "no longer available")
             # Machine state is complete and hex-encodes Unicode/space-bearing labels.
-            from contextlib import redirect_stdout
-            import io
             stream = io.StringIO()
             with redirect_stdout(stream): manage.main(["default-apps-state"])
             records = [line.split("\t") for line in stream.getvalue().splitlines()]
@@ -337,7 +370,160 @@ print(chosen[0] if chosen else "terminal.desktop")
     print("PASS: real Default Apps backend inventory, explicit defaults, PDF identity, bounded groups, ownership, terminal preferences and guarded recovery")
 
 
+def test_auto_defaults():
+    with tempfile.TemporaryDirectory(prefix="icewine auto defaults ", dir="/tmp") as directory:
+        root = Path(directory)
+        config, data, state = (root / name for name in ("config", "data", "state/icewine"))
+        applications = data / "applications"
+        config.mkdir(); applications.mkdir(parents=True)
+        selected = dict.fromkeys(manage.FEATURES, False) | {"steam": "none"}
+        env = dict(HOME=str(root), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(data),
+                   XDG_STATE_HOME=str(root / "state"), XDG_CONFIG_DIRS=str(root / "empty"),
+                   XDG_DATA_DIRS=str(root / "empty"), XDG_CURRENT_DESKTOP="Icewine",
+                   ICEWINE_MANAGE_SELECTIONS=json.dumps(selected))
+        generic = config / "mimeapps.list"
+        def entry(identifier, group, name="A alternative", extra=""):
+            path = applications / identifier
+            path.write_text("[Desktop Entry]\nType=Application\nName=" + name +
+                            "\nExec=never-execute %U\nMimeType=" + ";".join(group) + ";\n" + extra)
+            return path
+        def initialize(): manage.main(["default-apps-init"])
+        def roles(): return manage.default_apps_state(config, data)
+        with patch.dict(os.environ, env), patch.object(manage.os, "getuid", return_value=1000):
+            initialize()
+            assert not generic.exists()  # No candidates, including PDF's synthetic browser choice.
+            sole = entry("only.desktop", manage.DEFAULT_MIMES[0])
+            initialize()
+            assert roles()[0]["current"] == "only.desktop"
+            sole.unlink()
+            commands = root / "bin"
+            commands.mkdir()
+            os.environ["PATH"] = str(commands)
+            yazi_entry = applications / "icewine-yazi.desktop"
+            yazi_entry.write_bytes((source / "packaging/arch/icewine-yazi.desktop").read_bytes())
+            def executable(name):
+                tool = commands / name
+                tool.write_text("#!/bin/sh\nexit 0\n"); tool.chmod(0o755)
+                return tool
+            # Real base-package Yazi entry: either missing optional executable blocks it.
+            initialize()
+            assert roles()[2]["current"] == "@unset" and "icewine-yazi.desktop" not in dict(roles()[2]["choices"])
+            yazi = executable("yazi")
+            initialize()
+            assert "icewine-yazi.desktop" not in dict(roles()[2]["choices"])
+            yazi.unlink()
+            executable("xdg-terminal-exec")
+            initialize()
+            assert "icewine-yazi.desktop" not in dict(roles()[2]["choices"])
+            yazi = executable("yazi")
+            initialize()  # Filemanager checkbox is still off: usable Yazi remains eligible.
+            assert roles()[2]["current"] == "icewine-yazi.desktop"
+            before = generic.read_bytes()
+            initialize()
+            assert generic.read_bytes() == before
+            yazi.unlink()
+            assert not roles()[2]["established"] and roles()[2]["label"].startswith("Missing:")
+            initialize()  # No usable directory candidate: do not invent a replacement.
+            assert generic.read_bytes() == before
+            executable("yazi")
+            # Ordinary Neovim stays eligible when its managed configuration is disabled.
+            managed = entry("nvim.desktop", manage.DEFAULT_MIMES[3], "Neovim", "TryExec=nvim\n")
+            entry("alternative.desktop", manage.DEFAULT_MIMES[3])
+            assert "nvim.desktop" not in dict(roles()[3]["choices"])
+            executable("nvim")
+            assert "nvim.desktop" in dict(roles()[3]["choices"])
+            initialize()
+            assert roles()[3]["current"] == "alternative.desktop"
+            selected["texteditor"] = True
+            before = generic.read_bytes()
+            with patch.dict(os.environ, ICEWINE_MANAGE_SELECTIONS=json.dumps(selected)):
+                initialize()
+            assert generic.read_bytes() == before
+
+            # Prefer the ordinary desktop entry when establishing a managed editor.
+            generic.write_text("# keep\n[Default Applications]\ntext/plain=missing.desktop;\napplication/zip=keep.desktop;\n")
+            with patch.dict(os.environ, ICEWINE_MANAGE_SELECTIONS=json.dumps(selected)):
+                initialize()
+            assert roles()[3]["current"] == "nvim.desktop"
+            assert "application/zip=keep.desktop;" in generic.read_text() and "# keep" in generic.read_text()
+
+            # Disabling managed config does not invalidate an existing nvim preference.
+            before = generic.read_bytes()
+            initialize()
+            assert generic.read_bytes() == before and roles()[3]["established"]
+            generic.write_bytes(manage.default_edit(generic.read_bytes(), "Default Applications",
+                                                    {"text/plain": "missing.desktop;alternative.desktop;"}))
+            before = generic.read_bytes()
+            initialize()
+            assert generic.read_bytes() == before and roles()[3]["current"] == "alternative.desktop"
+
+            # A sole option wins even with a managed checkbox enabled but no managed entry.
+            managed.unlink()
+            generic.unlink()
+            with patch.dict(os.environ, ICEWINE_MANAGE_SELECTIONS=json.dumps(selected)):
+                initialize()
+            assert roles()[3]["current"] == "alternative.desktop"
+
+            # An explicit Not set survives initialization even with a usable sole option.
+            def select_editor(choice):
+                manage.main(["default-apps-apply", roles()[3]["revision"], "3", choice])
+            select_editor("@unset")
+            before = generic.read_bytes()
+            initialize()
+            assert roles()[3]["current"] == "@unset" and generic.read_bytes() == before
+            select_editor("alternative.desktop")
+            generic.write_bytes(manage.default_edit(generic.read_bytes(), "Default Applications", {"text/plain": None}))
+            initialize()
+            assert roles()[3]["current"] == "alternative.desktop"
+            # Flatpak exports use the same discovery path and checkbox preference.
+            entry("native-video.desktop", manage.DEFAULT_MIMES[6])
+            exports = root / "flatpak/exports/share"
+            (exports / "applications").mkdir(parents=True)
+            (exports / "applications/org.videolan.VLC.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=Z VLC\nExec=flatpak run org.videolan.VLC %U\nMimeType=" + ";".join(manage.DEFAULT_MIMES[6]) + ";\n")
+            selected["media"] = True
+            with patch.dict(os.environ, XDG_DATA_DIRS=str(exports), ICEWINE_MANAGE_SELECTIONS=json.dumps(selected)):
+                initialize()
+                assert roles()[6]["current"] == "org.videolan.VLC.desktop"
+            initialize()  # Settle the now-unavailable Flatpak export before the preservation check.
+            # Mixed groups with a valid explicit MIME remain visible and untouched.
+            entry("images.desktop", manage.DEFAULT_MIMES[5])
+            generic.write_bytes(manage.default_edit(generic.read_bytes(), "Default Applications", {"image/png": "images.desktop;"}))
+            before = generic.read_bytes()
+            initialize()
+            assert roles()[5]["label"] == "Mixed" and generic.read_bytes() == before
+            # MIME policy is independent from read-only utility selections on NixOS.
+            generic.unlink()
+            policy = root / "policy"; policy.write_text("[Default Applications]\ntext/plain=missing.desktop;\n")
+            generic.symlink_to(policy)
+            before = policy.read_bytes()
+            initialize()
+            assert generic.is_symlink() and policy.read_bytes() == before
+            # Terminal initialization uses guarded terminal saves and respects its own policy.
+            entry("kitty.desktop", (), "Z Kitty", "Categories=TerminalEmulator;\n")
+            entry("other-terminal.desktop", (), extra="Categories=TerminalEmulator;\n")
+            terminal = config / "xdg-terminals.list"
+            def terminal_id():
+                return terminal.read_text().splitlines()[0] if terminal.exists() else "other-terminal.desktop"
+            selected["terminal"] = True
+            real_which = shutil.which
+            with patch.object(manage.shutil, "which", side_effect=lambda name: "/test/xdg-terminal-exec" if name == "xdg-terminal-exec" else real_which(name)), patch.object(manage, "default_terminal_id", side_effect=terminal_id) as resolver, patch.dict(os.environ, ICEWINE_MANAGE_SELECTIONS=json.dumps(selected)):
+                initialize()
+                assert terminal.read_text().splitlines()[0] == "kitty.desktop"
+                assert resolver.call_count == 1
+                terminal.write_text("missing.desktop\nother-terminal.desktop\n")
+                with patch.object(manage, "default_inventory", wraps=manage.default_inventory) as inventory:
+                    initialize()
+                assert inventory.call_count == 1 and resolver.call_count == 1
+                assert terminal.read_text() == "missing.desktop\nother-terminal.desktop\n"
+                terminal.unlink(); terminal.symlink_to(policy)
+                initialize()
+                assert terminal.is_symlink() and policy.read_bytes() == before
+    print("PASS: automatic priority, opt-in, native/Flatpak, stale/no candidates, mixed preservation and independent MIME/terminal policy")
+
+
 test_default_apps()
+test_auto_defaults()
 if defaults_only:
     sys.exit(0)
 
