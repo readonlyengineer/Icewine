@@ -575,14 +575,19 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                 let content_bottom = (if message.is_empty() { status_bottom } else { status_bottom - 3 })
                     .saturating_sub(if page == 4 && hot_edit.is_some() { 4 } else { 0 });
                 let body_y = content.y + if subpage == 0 && matches!(page, 0 | 3) { 3 } else { 4 };
-                let body = Rect::new(inner.x, body_y, inner.width, content_bottom.saturating_sub(body_y));
+                let body_width = match (page, subpage) {
+                    (1, 0) => inner.width.min(54),
+                    (2, _) => inner.width.min(60),
+                    _ => inner.width,
+                };
+                let body = Rect::new(inner.x + (inner.width - body_width) / 2, body_y, body_width, content_bottom.saturating_sub(body_y));
                 if page == 2 {
                     if let Some(values) = &default_settings {
                         if let Some(role) = default_chooser {
                             if let Some(value) = values.get(role) {
                                 let empty = value.choices.iter().all(|pair| pair.0.starts_with('@'));
                                 let top = content.y + if empty { 6 } else { 4 };
-                                if empty { frame.render_widget(Paragraph::new("No installed applications found.").style(muted), Rect::new(inner.x, content.y + 4, inner.width, 1)); }
+                                if empty { frame.render_widget(Paragraph::new("No installed applications found.").style(muted), Rect::new(body.x, content.y + 4, body.width, 1)); }
                                 let available = ((area.height - 9) / 2) as usize;
                                 if focus < default_start { default_start = focus; }
                                 if focus >= default_start + available { default_start = focus - available + 1; }
@@ -590,22 +595,27 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                                 for (index, (id, label)) in value.choices.iter().enumerate().skip(start).take(available) {
                                     let marker = if id == &value.current { "Current" } else { "" };
                                     let text = format!("{}{}{marker}", default_clip(label, 25), " ".repeat(25usize.saturating_sub(Line::from(label.as_str()).width())));
-                                    let rect = Rect::new(inner.x, top + (index - start) as u16 * 2, inner.width, 1);
-                                    frame.render_widget(Paragraph::new(default_clip(&text, inner.width as usize)).style(if pane && index == focus { highlighted } else { normal }), rect);
+                                    let rect = Rect::new(body.x, top + (index - start) as u16 * 2, body.width, 1);
+                                    frame.render_widget(Paragraph::new(default_clip(&text, body.width as usize)).style(if pane && index == focus { highlighted } else { normal }), rect);
                                     hits.push((rect, Control::DefaultChoice(index)));
                                 }
-                                for (x, label, control) in [(inner.x, "[ Use ]", Control::DefaultChoice(focus)), (inner.x + 10, "[ Back ]", Control::Back)] {
+                                for (x, label, control) in [(body.x, "[ Use ]", Control::DefaultChoice(focus)), (body.x + 10, "[ Back ]", Control::Back)] {
                                     let rect = Rect::new(x, area.height - 4, label.len() as u16, 1);
                                     frame.render_widget(Paragraph::new(label).style(accent), rect);
                                     hits.push((rect, control));
                                 }
                             }
                         } else {
+                            let rows_height = (values.len() as u16 * 2).saturating_sub(1);
+                            let top = body.y + body.height.saturating_sub(rows_height) / 2;
                             for (index, value) in values.iter().enumerate() {
                                 let suffix = if value.readonly { " - Read Only" } else { "  ›" };
-                                let text = format!("{:<20}{}{suffix}", DEFAULT_ROLES[index], value.label);
-                                let rect = Rect::new(inner.x, content.y + 4 + index as u16 * 2, inner.width, 1);
-                                frame.render_widget(Paragraph::new(default_clip(&text, inner.width as usize)).style(if value.readonly { muted } else if pane && current == Control::DefaultRole(index) { highlighted } else { normal }), rect);
+                                let role = format!("{:<20}", DEFAULT_ROLES[index]);
+                                let fixed_width = Line::from(role.as_str()).width() + Line::from(suffix).width();
+                                let app = default_clip(&value.label, (body.width as usize).saturating_sub(fixed_width));
+                                let text = format!("{role}{app}{suffix}");
+                                let rect = Rect::new(body.x, top + index as u16 * 2, body.width, 1);
+                                frame.render_widget(Paragraph::new(text).style(if value.readonly { muted } else if pane && current == Control::DefaultRole(index) { highlighted } else { normal }), rect);
                                 if !value.readonly { hits.push((rect, Control::DefaultRole(index))); }
                             }
                         }
@@ -749,7 +759,11 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                             let details = wrap_cells(parts[1], detail_width);
                             details.iter().enumerate().map(|(line, detail)| {
                                 let label = if line == 0 { parts[0] } else { "" };
-                                format!("{label:<label_width$}{detail}{}{}{}", " ".repeat(detail_width - Line::from(detail.as_str()).width()), " ".repeat(padding), if line == 0 { displayed.as_str() } else { "" })
+                                let space = detail_width - Line::from(detail.as_str()).width();
+                                let before = " ".repeat(space / 2);
+                                let after = " ".repeat(space - space / 2 + padding);
+                                let value = if line == 0 { displayed.as_str() } else { "" };
+                                format!("{label:<label_width$}{before}{detail}{after}{value}")
                             }).collect::<Vec<_>>()
                         } else if value.control == Control::Overwrite {
                             wrap_cells(&format!("{} {}", value.value, value.label), body.width as usize)
@@ -762,6 +776,9 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                     }
                     let selected_row = rows.iter().take(row_count).position(|row| row.control == current).unwrap_or(0);
                     let available = list_bottom.saturating_sub(top);
+                    if page == 1 && subpage == 0 {
+                        top += available.saturating_sub(offset.saturating_sub(1)) / 2;
+                    }
                     let scroll = if let Some((y, height, _)) = laid_out.get(selected_row) {
                         (y + height).saturating_sub(available)
                     } else { 0 };

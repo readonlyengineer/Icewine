@@ -510,21 +510,28 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
                         capture=f"utilities-media-{onboard}-{enabled}")
                     frame = last_frames[-1].decode().splitlines()
                     media_row = next(i for i,line in enumerate(frame) if "Pictures and Video" in line)
-                    providers = (("Desktop session", "Hyprland"), ("Terminal Editor", "Neovim"),
-                                 ("Screenshots", "Gradia"), ("Pictures and Video", "imv, VLC"))
-                    for label, provider in providers:
-                        line = next(line for line in frame if label in line)
-                        assert line.index(provider) == 44, (size, onboard, line)
+                    providers = (
+                        ("Desktop session", ("Hyprland + Quickshell",), ("Hyprland +", "Quickshell")),
+                        ("Terminal Editor", ("Neovim + LazyVIM",), ("Neovim + LazyVIM",)),
+                        ("Screenshots", ("Gradia (Flatpak/Flathub)",), ("Gradia", "(Flatpak/Flathub)")),
+                        ("Pictures and Video", ("imv, VLC (Flatpak/Flathub)",), ("imv, VLC", "(Flatpak/Flathub)")),
+                    )
+                    centres = []
+                    for label, wide, narrow in providers:
+                        row = next(index for index, line in enumerate(frame) if label in line)
+                        for offset, detail in enumerate(narrow if size[1] == 80 else wide):
+                            centres.append(frame[row + offset].index(detail) + len(detail) / 2)
+                    assert max(centres) - min(centres) <= 1, (size, onboard, centres)
                     media = frame[media_row]
                     checkbox = "[x]" if enabled else "[ ]"
                     assert media.index(checkbox) == next(line.index(checkbox) for line in frame if "Screenshots" in line)
                     if size[1] == 80:
-                        assert frame[media_row+1][44:].startswith("(Flatpak/Flathub)"), frame
+                        assert frame[media_row+1].strip(" │").startswith("(Flatpak/Flathub)"), frame
                     else:
                         assert "imv, VLC (Flatpak/Flathub)" in media, media
                     assert "Tab: Switch pane" in frame[-2]
                     # Row hit rectangles must follow the wrapped height.
-                    run(click(46, media_row+1)+down*(5 if onboard else 6)+enter, visual,
+                    run(click(media.index("imv, VLC")+1, media_row+1)+down*(5 if onboard else 6)+enter, visual,
                         onboard=onboard, size=size, confirm=False, capture="utilities-media-click-review")
                     changed = "[ ]" if enabled else "[x]"
                     assert any("Pictures and Video" in line and changed in line
@@ -588,17 +595,18 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
                     lines = last_frames[-1].decode().splitlines()
                     wallpaper_row = next(i+1 for i,line in enumerate(lines) if "Wallpaper" in line)
                     assert "Yazi Unavailable" in lines[wallpaper_row-1]
-                    run(click(5,7)+click(26,wallpaper_row)+esc, state(), onboard=onboard, size=size, path=str(root), capture="wallpaper-missing-click")
+                    wallpaper_col = lines[wallpaper_row-1].index("Wallpaper")+1
+                    run(click(5,7)+click(wallpaper_col,wallpaper_row)+esc, state(), onboard=onboard, size=size, path=str(root), capture="wallpaper-missing-click")
                     assert not tools()
                     run(page(1)+down*2+right+esc, state(), onboard=onboard, size=size, path=str(root), capture="wallpaper-missing-keyboard")
                     assert tools() == [["icewine","layout","dwindle"]], tools()
             finally: (root / "yazi-hidden").rename(root / "yazi")
             for onboard in (False, True):
                 picked = str(root / "picture with spaces.png")
-                for opening in (page(1)+down*2+enter, click(5,7)+click(26,wallpaper_row)):
+                for opening in (page(1)+down*2+enter, click(5,7)+click(wallpaper_col,wallpaper_row)):
                     run(opening+esc, state(), onboard=onboard, size=size, path=str(root), pick=picked+"\n", capture="wallpaper-present")
                     assert any(call[0] == "yazi" for call in tools()) and ["icewine","wallpaper",picked] in tools()
-                run(click(5,7)+click(26,wallpaper_row)+esc, state(), onboard=onboard, size=size,
+                run(click(5,7)+click(wallpaper_col,wallpaper_row)+esc, state(), onboard=onboard, size=size,
                     file_state="theme=false transparency=false wallpaper=true monitors=false layout=false", capture="wallpaper-readonly")
                 assert not tools()
                 run(page(1)+down*2+enter+esc, state(), onboard=onboard, size=size, pick="", capture="wallpaper-cancel")
@@ -639,6 +647,14 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
                 assert all(line[20:22] == "  " for line in frame), (name, size, frame)
                 assert all(line[-1] == ("╮" if y == 0 else "╯" if y == size[0]-1 else "┤" if y == 2 else "│")
                            for y, line in enumerate(frame)), (name, size, frame)
+                if name == "appearance":
+                    theme_row = next(index for index, line in enumerate(frame[3:-4], 3)
+                                     if "Theme" in line)
+                    last_row = next(index for index, line in enumerate(frame[3:-4], 3)
+                                    if "Notifications" in line)
+                    assert frame[theme_row].index("Theme") == frame[last_row].index("Notifications")
+                    assert frame[theme_row].index("Theme") == 24 + max(0, size[1] - 80) // 2
+                    assert abs((theme_row - 4) - (size[0] - 4 - last_row)) <= 1, frame
                 if name in ("theme", "taskbar"):
                     action = "[ Use theme ]" if name == "theme" else "[ Save ]"
                     assert action in frame[size[0]-4], (name, size, frame)
@@ -646,17 +662,17 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
                     screenshot = next(line for line in frame if "Screenshots" in line)
                     assert "Gradia" in screenshot and "[x]" in screenshot, (size, screenshot)
                     if size[1] == 80:
-                        assert frame[frame.index(screenshot)+1][44:].startswith("(Flatpak/Flathub)"), (size, frame)
+                        assert frame[frame.index(screenshot)+1].strip(" │").startswith("(Flatpak/Flathub)"), (size, frame)
                     else:
                         assert "Gradia (Flatpak/Flathub)" in screenshot, (size, screenshot)
                     checkbox = next(line for line in frame if "Terminal Editor" in line)
                     assert screenshot.index("[x]") == checkbox.index("[x]"), (size, frame)
                     media_row = next(i for i,line in enumerate(frame) if "Pictures and Video" in line)
                     media = frame[media_row]
-                    assert "Pictures and Video  imv, VLC" in media, (size, media)
+                    assert "Pictures and Video" in media and "imv, VLC" in media, (size, media)
                     assert media.index("[x]") == checkbox.index("[x]"), (size, media)
                     if size[1] == 80:
-                        assert frame[media_row+1][44:].startswith("(Flatpak/Flathub)"), (size, frame)
+                        assert frame[media_row+1].strip(" │").startswith("(Flatpak/Flathub)"), (size, frame)
                     else:
                         assert "imv, VLC (Flatpak/Flathub)" in media, (size, media)
                     # Focus-based scrolling must reveal all three actions at 80x24.
@@ -827,12 +843,20 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
         def changes(): return [call for call in all_last_calls if call[0] == "default-apps-apply"]
         def frame_for(title):
             return next(frame.decode().splitlines() for frame in reversed(last_frames) if frame.decode().splitlines()[1][24:].startswith(title))
+        def option(frame, label):
+            return next((index, line) for index, line in enumerate(frame[4:-4], 4)
+                        if line[24:].lstrip().startswith(label))
         for size in ((24,80), (30,100), (36,120)):
             run(opening+esc, state(), size=size, capture="default-apps")
             frame = frame_for("Default Apps")
-            for index,label in enumerate(("Browser","Terminal","File manager","Text files","PDFs","Images","Videos","Audio")):
-                assert frame[4+index*2][24:].startswith(label), (size,frame)
-            assert frame[4][44:].startswith('LibreWolf') and frame[12][44:].startswith('Default (browser)')
+            browser_row, browser_line = option(frame, "Browser")
+            browser_col = browser_line.index("Browser")
+            assert browser_col == 24 + max(0, size[1] - 86) // 2, (size, frame)
+            for index, label in enumerate(("Browser","Terminal","File manager","Text files","PDFs","Images","Videos","Audio")):
+                row, line = option(frame, label)
+                assert row == browser_row + index*2 and line[browser_col:].startswith(label), (size, frame)
+            assert abs((browser_row - 4) - (size[0] - 4 - (browser_row + 14))) <= 1, frame
+            assert "LibreWolf" in browser_line and "Default (browser)" in option(frame, "PDFs")[1]
             assert 'Tab: Switch pane   Esc: Close' in frame[-2]
             assert not changes()
             for index,label in enumerate(("Browser","Terminal","File manager","Text files","PDFs","Images","Videos","Audio")):
@@ -843,7 +867,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
                 assert not changes()
             run(opening+esc, state(), size=size, default_apps=['LibreWolf','Kitty','Yazi','Neovim','',['imv','Gradia'],'VLC','VLC'], capture="default-pdf-unset-mixed")
             mixed = frame_for('Default Apps')
-            assert mixed[12][44:].startswith('Not set') and mixed[14][44:].startswith('Mixed')
+            assert 'Not set' in option(mixed, 'PDFs')[1] and 'Mixed' in option(mixed, 'Images')[1]
             run(opening+down*5+enter+esc*2, state(), size=size, default_apps=['LibreWolf','Kitty','Yazi','Neovim','',['imv','Gradia'],'VLC','VLC'], capture="default-mixed-chooser")
             chooser = frame_for('Default Apps / Images')
             assert not any('Current' in line for line in chooser[4:-4])
@@ -859,14 +883,14 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
             assert not changes()
             run(opening+enter+down+enter+esc, state(), size=size, capture="default-save")
             assert changes()[-1][2:] == ['0','Firefox']
-            assert frame_for('Default Apps')[4][44:].startswith('Firefox')
+            assert 'Firefox' in option(frame_for('Default Apps'), 'Browser')[1]
             # Independent PDF value remains the old concrete app after Browser changes.
-            assert frame_for('Default Apps')[12][44:].startswith('LibreWolf')
+            assert 'LibreWolf' in option(frame_for('Default Apps'), 'PDFs')[1]
             run(opening+down*4+enter+enter+esc, state(), size=size, capture="default-pdf-browser")
             assert changes()[-1][2:] == ['4','@browser']
             run(opening+enter+down+enter+esc, state(), size=size, default_error='injected write failure', capture="default-save-error")
             assert 'Couldn’t save default application.' in frame_for('Default Apps')[-4]
-            assert frame_for('Default Apps')[4][44:].startswith('LibreWolf')
+            assert 'LibreWolf' in option(frame_for('Default Apps'), 'Browser')[1]
             run(opening+down*4+enter+up*3+enter+esc, state(), size=size,
                 default_apps=['','Kitty','Yazi','Neovim','','imv','VLC','VLC'], default_empty=True, capture="default-no-browser-pdf")
             assert changes()[-1][2:] == ['4','@browser']
@@ -876,8 +900,19 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
             run(opening+enter+esc*2, state(), size=size, default_readonly=(0,2,3,4,5,6,7), capture="default-readonly")
             assert 'Default Apps / Terminal' in last_output.decode()
             assert 'Read Only' in '\n'.join(frame_for('Default Apps'))
-        run(click(5,9)+click(26,5)+click(26,7)+esc, state(), capture="default-mouse")
+        chooser_col = browser_col + 1
+        run(click(5,9)+click(26,browser_row+1)+esc, state(), size=size, capture="default-left-margin")
+        assert all("Default Apps / Browser" not in frame.decode().splitlines()[1] for frame in last_frames)
+        run(click(5,9)+click(chooser_col,browser_row+1)+click(chooser_col,7)+esc,
+            state(), size=size, capture="default-mouse")
         assert changes()[-1][2:] == ['0','Firefox']
+        long_name = "Application with an unusually long installed desktop application name"
+        run(opening+esc, state(), size=(30,120), default_readonly=(0,),
+            default_apps=[long_name, long_name, "Yazi", "Neovim", "", "imv", "VLC", "VLC"],
+            capture="default-long-app-names")
+        frame = frame_for("Default Apps")
+        assert "… - Read Only" in option(frame, "Browser")[1]
+        assert "…  ›" in option(frame, "Terminal")[1]
         run(opening+enter+click(36,21)+esc, state(), size=(24,80), capture="default-back-click")
         assert not changes()
         run(opening+tab+tab+enter+esc*2, state(), capture="default-pane-focus")
