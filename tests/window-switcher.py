@@ -616,6 +616,8 @@ ShellRoot {
                 compare(topbar.ui.page, "")
                 // Mode changes share one native interaction/focus lifetime.
                 // Layer placement is covered by bar-geometry, not repeated here.
+                // The fixture immediately reloads each write to test the new setting.
+                Config.Settings.widgetsFile.blockWrites = true
                 for (const behaviour of ["keyboard", "keyboard-mouse", "toggle", "always"]) {
                     Config.Settings.widgetsFile.setText(JSON.stringify({barBehaviour: behaviour, barLocation: "above"}))
                     Config.Settings.widgetsFile.reload()

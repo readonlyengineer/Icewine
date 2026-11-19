@@ -281,7 +281,7 @@ Rectangle {
 
         TapHandler {
             enabled: statusButton.visible
-            onTapped: statusButton.activated()
+            onTapped: if (statusButton.visible) statusButton.activated()
         }
 
         WheelHandler {

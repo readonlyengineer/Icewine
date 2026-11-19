@@ -201,6 +201,8 @@ ShellRoot {
             id: networkPages
             anchors.fill: parent
             currentPage: "network"
+            cardStacks: Config.Settings.cardStacks.map(stack => stack.id === "network"
+                ? {id: "network", modules: ["network", "tailscale", "ssh"]} : stack)
             compositor: ({})
             notificationService: ({})
             session: ({})

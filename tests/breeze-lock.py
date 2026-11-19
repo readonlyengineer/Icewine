@@ -610,7 +610,11 @@ ShellRoot {
                     keys.compare(field.text, before, "theme change retains input")
                     keys.compare(clock.color, Theme.Palette.foreground, "clock follows live light theme")
                     keys.verify(field.activeFocus, "theme change retains focus")
-                    keys.mouseClick(toggle)
+                    // The deliberate 1280-wide drag can cover the docked toggle.
+                    const dismiss = size[0] === 1280
+                        ? find(panel, item => item.objectName === "keyboardHide") : toggle
+                    keys.verify(dismiss && dismiss.visible && dismiss.enabled, "keyboard dismissal stays reachable")
+                    keys.mouseClick(dismiss)
                     keys.tryCompare(keyboardOwner, "keyboardVisible", false)
                     keys.tryCompare(field, "activeFocus", true)
                 }
@@ -687,6 +691,8 @@ with tempfile.TemporaryDirectory() as directory:
 ''' + monitor_exit + '\n    }')
     native_session = native_session.replace('    property bool preparingForSleep: false',
         '    readonly property var fixtureLogindMonitor: logindEvents\n    property bool preparingForSleep: false')
+    # The disposable copy may retain a read-only mode from the Nix store.
+    session_source.chmod(0o600)
     session_source.write_text(native_session)
     (root / "icewine/theme").symlink_to(root / "theme")
     config = theme_fixture(source, root)
