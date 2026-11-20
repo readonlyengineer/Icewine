@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Window
+import QtQuick.VirtualKeyboard
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -13,6 +15,12 @@ Scope {
     property bool desktopVisible: false
     property var output: null
     property var destination: null
+    property var shellTarget: null
+    property Item shellHost: null
+    onShellTargetChanged: {
+        desktopKeyboard.cancel()
+        if (desktopVisible && (!shellHost || shellTarget?.host !== shellHost)) hide()
+    }
     property bool controllerReady: true
     property string controllerError: ""
     property string error: ""
@@ -23,11 +31,28 @@ Scope {
     readonly property var view: session.locked ? session.keyboardView : desktopKeyboard
     readonly property bool visible: session.locked ? session.keyboardVisible : desktopVisible
 
+    function validShellTarget(target) {
+        const field = target?.field
+        const window = field?.Window.window
+        return field?.visible && field.enabled && !field.readOnly && window?.active
+            && target.host?.Window.window === window
+    }
     function show() {
         if (session.locked) { session.toggleKeyboard(session.keyboardHost); return }
+        if (busy) return
+        if (shellTarget) {
+            if (!validShellTarget(shellTarget)) return
+            destination = null
+            error = ""
+            shellHost = shellTarget.host
+            shellTarget.field.forceActiveFocus()
+            desktopVisible = true
+            Qt.inputMethod.show()
+            return
+        }
         const target = compositor.toplevels.find(window => window.address === compositor.activeWindowAddress)
         const screen = Quickshell.screens.find(screen => compositor.monitorFor(screen)?.focused) ?? Quickshell.screens[0]
-        if (!target || !screen || busy) return
+        if (!target || !screen) return
         destination = target
         output = screen
         error = ""
@@ -36,15 +61,31 @@ Scope {
     signal hiding()
     function prepareHide() { hiding() }
     function hide() {
+        const target = shellTarget
         if (visible) prepareHide()
         desktopVisible = false
         desktopKeyboard.cancel()
+        if (shellHost) {
+            if (target?.host === shellHost && validShellTarget(target)) target.field.forceActiveFocus()
+            Qt.inputMethod.hide()
+            shellHost = null
+        }
         if (session.keyboardEnabled) { session.keyboardEnabled = false; session.keyboardView.cancel(); Qt.inputMethod.hide() }
     }
     function toggle() { if (visible) hide(); else show() }
     function send(action) {
         // No queue: a child owns one complete key/chord. A busy repeat is dropped.
-        if (!controllerReady || error !== "" || busy || !desktopVisible || session.locked || !destination
+        if (!controllerReady || error !== "" || busy || !desktopVisible || session.locked) return
+        if (shellHost) {
+            const target = shellTarget
+            if (target?.host !== shellHost || !validShellTarget(target)) return
+            target.field.forceActiveFocus()
+            // SessionControl owns the process-wide Qt input panel.
+            if (shellTarget === target && target.field.activeFocus && validShellTarget(target))
+                InputContext.inputEngine.virtualKeyClick(action.key, action.text, action.modifiers)
+            return
+        }
+        if (!destination
                 || !compositor.toplevels.includes(destination)
                 || compositor.activeWindowAddress !== destination.address) return
         pending = true
@@ -55,16 +96,21 @@ Scope {
     Connections {
         target: root.compositor
         function onActiveWindowAddressChanged() {
-            if (root.desktopVisible && root.compositor.activeWindowAddress !== root.destination?.address) root.hide()
+            if (root.desktopVisible && !root.shellHost && root.compositor.activeWindowAddress !== root.destination?.address) root.hide()
         }
     }
     Connections {
         target: root.session
-        function onLockedChanged() { root.desktopVisible = false; desktopKeyboard.cancel() }
+        function onLockedChanged() {
+            root.desktopVisible = false
+            desktopKeyboard.cancel()
+            if (root.shellHost) Qt.inputMethod.hide()
+            root.shellHost = null
+        }
     }
     Connections {
         target: Quickshell
-        function onScreensChanged() { if (root.desktopVisible && !Quickshell.screens.includes(root.output)) root.hide() }
+        function onScreensChanged() { if (root.desktopVisible && !root.shellHost && !Quickshell.screens.includes(root.output)) root.hide() }
     }
     Process {
         id: delivery
@@ -94,18 +140,23 @@ Scope {
         }
     }
     Timer { id: settling; interval: 50; onTriggered: root.pending = false }
+    // The shell editor and its keys share a native surface and focus grab.
     PanelWindow {
+        id: desktopWindow
         screen: root.output ?? Quickshell.screens[0]
-        visible: root.desktopVisible && !root.session.locked
+        visible: root.desktopVisible && !root.session.locked && !root.shellHost
         anchors { top: true; bottom: true; left: true; right: true }
         color: "transparent"
         exclusiveZone: 0
         WlrLayershell.namespace: "icewine:keyboard"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-        mask: Region { item: desktopKeyboard }
+        mask: Region { item: root.shellHost ? null : desktopKeyboard }
         KeyboardView {
             id: desktopKeyboard
+            parent: root.shellHost ?? desktopWindow.contentItem
+            z: 100
+            locked: root.shellHost !== null
             visible: root.desktopVisible
             busy: root.busy || root.error !== "" || !root.controllerReady
             error: root.error || root.controllerError || (!root.controllerReady ? qsTr("Capturing controller…") : "")

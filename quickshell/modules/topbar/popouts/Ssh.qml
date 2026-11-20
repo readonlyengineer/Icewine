@@ -179,6 +179,7 @@ Flickable {
     }
     component KeyField: Controls.TextField {
         id: field
+        readonly property bool acceptsWidgetOsk: true
         implicitHeight: 40
         font: importButton.font
         color: Theme.Palette.foreground
@@ -385,6 +386,7 @@ Flickable {
                 Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
                 Controls.TextArea {
                     id: privateKey
+                    readonly property bool acceptsWidgetOsk: true
                     placeholderText: "Paste multiline private key"; Accessible.name: "Pasted SSH private key"
                     textFormat: TextEdit.PlainText; wrapMode: TextEdit.WrapAnywhere; selectByMouse: true
                     inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText

@@ -30,7 +30,7 @@ assert(K.move(a.index,'up')!==a.index)
 const source=fs.readFileSync(require('node:path').join(__dirname,'../modules/KeyboardController.qml'),'utf8')
 const functionBody=name=>source.match(new RegExp('    function '+name+'\\([^\\n]*\\) \\{[\\s\\S]*?^    \\}', 'm'))[0]
 const target={address:'0x1'}, replacement={address:'0x1'}
-const context=vm.createContext({ Model:K, controllerReady:true, error:"", pending:false, busy:false, desktopVisible:true, destination:target,
+const context=vm.createContext({ Model:K, shellHost:null, controllerReady:true, error:"", pending:false, busy:false, desktopVisible:true, destination:target,
     compositor:{toplevels:[target],activeWindowAddress:'0x1'},session:{locked:false}, delivery:{running:false} })
 vm.runInContext(functionBody('send'), context)
 context.send(K.action(a,0,false)); assert(context.delivery.running)

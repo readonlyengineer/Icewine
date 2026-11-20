@@ -678,6 +678,44 @@ for (const mode of ["launcher", "topbar"]) {
     assert.equal(oskCalls.at(-1), "show")
     assert.equal(keyboardShell.keyboardRequest, null)
 }
+// The configured topbar entry keeps the engaged editor and its panel/grab.
+{
+    prepareKeyboard("topbar")
+    keyboardShell.ui = State.reduce(State.initial(), {type:"open", page:"network", engaged:true, screen:"screen"})
+    const retained = keyboardShell.ui
+    keyboardShell.previousToplevel = null
+    keyboardShell.keyboard.shellTarget = {field: {}}
+    const handoff = keyboardShell.instantHandoff
+    keyboardShell.instantHandoff = () => { throw Error("Password OSK must not hand off") }
+    keyboardShell.showKeyboard("topbar")
+    keyboardShell.instantHandoff = handoff
+    assert.equal(keyboardShell.ui, retained, "Password OSK does not hand off or dismiss its panel")
+    assert.deepEqual(oskCalls, ["show"], "Shell password opens without activating any application")
+    assert.equal(keyboardShell.keyboardRequest, null)
+    keyboardShell.keyboard.shellTarget = null
+}
+// The real Launcher action explicitly hands off to the prior application,
+// even with an eligible focused Search field.
+prepareKeyboard()
+keyboardShell.keyboard.shellTarget = {field: {}}
+launcher.Config = keyboardShell.Config
+launcher.keyboardRequested = () => keyboardShell.showKeyboard("launcher")
+launcher.launch({action: "keyboard"})
+assert.equal(keyboardShell.ui.page, "", "Launcher keyboard entry retains application handoff")
+oskFlush()
+keyboardShell.finishKeyboardRequest()
+assert(!oskCalls.includes("show"), "Do not show the app keyboard while the widget target is still bound")
+keyboardShell.keyboard.shellTarget = null
+keyboardShell.finishKeyboardRequest()
+assert.deepEqual(oskCalls.filter(value => value === "show"), ["show"])
+
+const shellKeyboardMask = topbar.match(/Region \{ item: (root.oskVisible[^\n]+) \}/)[1]
+for (const [visible, sameHost, expected] of [[false,true,false], [true,false,false], [true,true,true]]) {
+    const input = {}, view = {}
+    assert.equal(vm.runInNewContext(shellKeyboardMask, {input, root:{oskVisible:visible,
+        keyboard:{shellHost:sameHost ? input : {}, view}}}), expected ? view : null,
+        "Only the same-surface shell keyboard joins the panel input mask")
+}
 for (const invalidate of [
     () => { keyboardShell.sessionLocked = true },
     () => { keyboardShell.Config.Settings.oskAccess = "none" },

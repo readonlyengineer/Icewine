@@ -78,6 +78,7 @@ Card {
 
             TextInput {
                 id: search
+                readonly property bool acceptsWidgetOsk: true
 
                 property int launchKey: 0
                 onActiveFocusChanged: if (!activeFocus) launchKey = 0

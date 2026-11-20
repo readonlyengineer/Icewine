@@ -266,6 +266,7 @@ FocusScope {
 
                 TextInput {
                     id: password
+                    readonly property bool acceptsWidgetOsk: true
 
                     anchors.fill: parent
                     anchors.margins: 10
@@ -275,6 +276,7 @@ FocusScope {
                     font.family: "JetBrainsMono Nerd Font"
                     font.pixelSize: 11
                     echoMode: TextInput.Password
+                    inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhHiddenText
                     Accessible.name: "Wi-Fi password"
                     clip: true
 

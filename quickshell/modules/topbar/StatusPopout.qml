@@ -42,6 +42,31 @@ Widget {
     width: implicitWidth
     height: implicitHeight
 
+    property Item oskView: null
+    property Item oskEditor: null
+    readonly property Item oskCard: stack.cards[stack.selectedCard] ?? null
+    // Password prompts can block stack navigation while their parent card still owns input.
+    readonly property bool oskActive: shown && engaged && enabled && !entryPending && !stack.exchanging
+    readonly property Item oskTarget: oskActive && oskEditor?.visible && oskEditor.enabled && !oskEditor.readOnly
+        && inItem(oskEditor, oskCard) ? oskEditor : null
+
+    function inItem(item, ancestor) {
+        for (; item; item = item.parent)
+            if (item === ancestor) return true
+        return false
+    }
+    function updateOskEditor() {
+        const focused = root.Window.window?.activeFocusItem
+        if (oskActive && focused?.acceptsWidgetOsk === true && focused.visible && focused.enabled
+                && !focused.readOnly && inItem(focused, oskCard))
+            oskEditor = focused
+        else if (!oskActive || !oskTarget || !oskView?.visible || !inItem(focused, oskView))
+            oskEditor = null
+    }
+    onOskActiveChanged: updateOskEditor()
+    onOskCardChanged: updateOskEditor()
+    onOskTargetChanged: if (!oskTarget) Qt.callLater(updateOskEditor)
+
     signal mediaRequested()
     signal keyboardRequested()
     signal pasteRequested(string entry)
@@ -123,7 +148,10 @@ Widget {
     onHeightChanged: Qt.callLater(root.revealFocus)
     Connections {
         target: root.Window.window
-        function onActiveFocusItemChanged() { Qt.callLater(root.revealFocus) }
+        function onActiveFocusItemChanged() {
+            root.updateOskEditor()
+            Qt.callLater(root.revealFocus)
+        }
     }
 
     MonitorBrightness {

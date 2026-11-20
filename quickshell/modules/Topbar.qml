@@ -68,6 +68,12 @@ Scope {
     property bool reportedRender: false
     property var keyboard: null
     readonly property bool oskVisible: keyboard?.desktopVisible ?? false
+    Binding {
+        target: root.keyboard
+        property: "shellTarget"
+        value: !root.sessionLocked ? panels.instances.find(panel => panel.oskTarget)?.oskTarget ?? null : null
+        when: root.keyboard !== null
+    }
     property bool instantBarHide: false
     property var clipboardPaste: null
     property var keyboardRequest: null
@@ -96,6 +102,13 @@ Scope {
         if (sessionLocked || !["launcher", "topbar"].includes(mode)
                 || mode !== Config.Settings.oskAccess || !keyboard || keyboard.busy)
             return
+        // The dedicated launcher entry still opens the keyboard for the prior app.
+        if (mode === "topbar" && keyboard.shellTarget) {
+            cancelClipboardPaste()
+            cancelKeyboardRequest()
+            keyboard.show()
+            return
+        }
         // An invalidated original target must not fall back to the newly active app.
         const window = interactionActive
             ? previousToplevel
@@ -130,7 +143,8 @@ Scope {
             return
         }
         if (keyboardRequest.awaitingRelease || barModifiersHeld > 0
-                || compositor.activeWindowAddress !== keyboardRequest.window.address || keyboard.busy) return
+                || compositor.activeWindowAddress !== keyboardRequest.window.address || keyboard.busy
+                || keyboard.shellTarget) return
         // The owner retains its existing live-target, finite-input and lock gates.
         cancelKeyboardRequest()
         keyboard.show()
@@ -492,6 +506,8 @@ Scope {
             required property var modelData
             readonly property string managerIcons: statusIcons.iconSnapshot()
             readonly property bool layoutActive: statusPopout.layoutActive
+            readonly property var oskTarget: statusPopout.oskTarget
+                ? {field: statusPopout.oskTarget, host: input} : null
             readonly property bool widgetHere: root.ui.page !== "" && root.ui.screen === screen.name
             readonly property bool modal: root.radialVisible || root.widgetEngaged
             readonly property string keyboardScreen: root.widgetEngaged ? root.ui.screen : root.radial?.monitorName ?? ""
@@ -756,6 +772,7 @@ Scope {
             // Active widget content and modal dismissal own the overlay input.
             mask: Region {
                 Region { item: panel.modal && !root.oskVisible && !root.sessionLocked ? input : null }
+                Region { item: root.oskVisible && root.keyboard?.shellHost === input ? root.keyboard.view : null }
                 Region { item: switcher.active ? switcher : null }
                 Region { item: statusPopout.shown ? statusPopout : null }
             }
@@ -836,6 +853,7 @@ Scope {
                     transformOrigin: Item.TopLeft
                     Bar.StatusPopout {
                         id: statusPopout
+                        oskView: root.keyboard?.view ?? null
                         shadowDrop: root.shadowDrop
                         layer.enabled: visible
                         layer.effect: MultiEffect {

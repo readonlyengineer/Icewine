@@ -4,6 +4,7 @@ No compositor injection or PAM. Run with the installed qs on PATH.
 """
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -17,11 +18,21 @@ import QtTest
 import Quickshell
 import Quickshell.Io
 import "icewine/modules" as Modules
+import "icewine/modules/topbar" as Bar
 import "owner" as Owner
 import "icewine/modules/KeyboardModel.js" as Model
 ShellRoot {
     id: root
     property string phase: "startup"
+    property var keyboard: owner
+    Binding {
+        target: owner
+        property: "shellTarget"
+        value: !session.locked && widgets.oskTarget ? {field: widgets.oskTarget, host: win.contentItem} : null
+    }
+    property var shell: ({instantHandoff() { throw Error("Radial keyboard must preserve the shell") },
+        handoff() { throw Error("Radial keyboard must preserve the shell") }})
+    __RADIAL_ACTIVATE__
     property int deliveryStarts: 0
     property int deliveryExits: 0
     property int hides: 0
@@ -47,7 +58,24 @@ ShellRoot {
     Window {
         id: win; visible: true; width: 1280; height: 800
         Modules.LockScreenSurface { id: lockView; anchors.fill: parent; session: session }
+        Bar.StatusPopout {
+            id: widgets
+            shown: false
+            engaged: true
+            animateClose: false
+            width: 380; height: 320
+            currentPage: "network"
+            cardStacks: [{id: "network", modules: ["network"]}, {id: "launcher", modules: ["launcher"]},
+                {id: "ssh", modules: ["ssh"]}]
+            compositor: compositor
+            oskView: owner.view
+            metrics: ({now: Date.now(), network: {history: []}})
+        }
         TestCase { id: check; when: false }
+    }
+    Window {
+        id: otherWindow; width: 320; height: 200
+        TextInput { id: otherInput; anchors.fill: parent }
     }
     function count() { calls.reload(); return calls.text().trim().split("\\n").filter(Boolean).length }
     function find(item, name) {
@@ -105,6 +133,127 @@ ShellRoot {
         win.width = 1280; win.height = 800
         session.lockRequested = false
         check.wait(30)
+    }
+    function findWidget(item, condition) {
+        if (!item) return null
+        if (condition(item)) return item
+        for (const child of item.children ?? []) {
+            const match = findWidget(child, condition)
+            if (match) return match
+        }
+        return null
+    }
+    function shellPassword() {
+        root.phase = "shell Wi-Fi password keyboard"
+        widgets.shown = true
+        check.tryVerify(() => findWidget(widgets.cardFor("network"), item => item.passwordNetwork !== undefined) !== null)
+        const wifi = findWidget(widgets.cardFor("network"), item => item.passwordNetwork !== undefined)
+        wifi.passwordNetwork = {name: "Fixture Wi-Fi", connectWithPsk(value) {}}
+        widgets.focusInitial()
+        check.tryVerify(() => widgets.oskTarget?.Accessible.name === "Wi-Fi password")
+        const field = widgets.oskTarget
+        root.activate({action: "keyboard"}, 1)
+        check.tryCompare(owner, "visible", true)
+        check.compare(owner.view.parent, win.contentItem, "keys share editor's native surface")
+        check.compare(owner.destination, null, "shell credentials have no application destination")
+        const before = count()
+        const a = Model.keys.find(key => key.text === "a")
+        owner.view.activate(a.index)
+        check.tryCompare(field, "text", "a")
+        owner.view.modifiers = Model.shift
+        owner.view.activate(a.index)
+        check.tryCompare(field, "text", "aA")
+        owner.view.activate(Model.keys.find(key => key.symbol === "BackSpace").index)
+        check.tryCompare(field, "text", "a")
+        compositor.activeWindowAddress = first.address
+        check.verify(owner.visible, "underlying app changes do not dismiss shell authentication")
+        otherWindow.visible = true
+        otherWindow.requestActivate()
+        check.tryCompare(otherWindow, "active", true)
+        otherInput.forceActiveFocus()
+        owner.send(Model.action(a, 0, false))
+        check.compare(field.text, "a", "inactive shell window refuses virtual input")
+        check.compare(otherInput.text, "", "another shell editor receives no password key")
+        otherWindow.visible = false
+        win.requestActivate()
+        check.tryCompare(win, "active", true)
+        field.forceActiveFocus()
+        if (!owner.visible) owner.show()
+        check.mouseClick(find(owner.view, "keyboardHide"))
+        check.verify(!owner.visible && field.visible && field.activeFocus && field.text === "a", "Hide preserves the focused editor and its secret")
+        owner.show()
+        check.compare(field.text, "a", "reopen retains password")
+        const key = find(owner.view, "oskKey"+a.index)
+        check.mouseClick(key)
+        check.tryCompare(field, "text", "aa", 1000)
+        const touch = check.touchEvent(win)
+        touch.press(0, key, key.width/2, key.height/2).commit()
+        touch.release(0, key, key.width/2, key.height/2).commit()
+        check.tryCompare(field, "text", "aaa", 1000)
+        check.compare(count(), before, "shell text never spawns external delivery")
+        check.compare(owner.deliveryInput, "", "shell credentials never reach subprocess input")
+        check.verify(!owner.view.allowed(Model.keys.find(key => key.symbol === "Print")), "password OSK excludes desktop shortcuts")
+        owner.view.arm(a.index)
+        session.lockRequested = true
+        check.verify(!owner.desktopVisible && owner.view.armed === -1, "Lock closes and cancels shell keys")
+        owner.send(Model.action(a, 0, false))
+        check.compare(field.text, "aaa", "Lock prevents shell credential delivery")
+        session.lockRequested = false
+        field.forceActiveFocus()
+        owner.show()
+        owner.view.arm(a.index)
+        widgets.shown = false
+        check.verify(!owner.visible && owner.view.armed === -1, "target loss closes and cancels OSK")
+        owner.view.release(a.index)
+        check.compare(field.text, "aaa", "late release cannot type after target loss")
+        check.compare(count(), before, "target loss cannot fall back to original app")
+        wifi.closePassword()
+        check.compare(field.text, "", "Cancel clears credentials")
+        check.compare(widgets.oskTarget, null)
+
+        root.phase = "shell launcher search keyboard"
+        widgets.currentPage = "launcher"
+        widgets.shown = true
+        check.tryVerify(() => widgets.oskTarget && widgets.oskTarget === widgets.cardFor("launcher")?.initialFocus)
+        const search = widgets.oskTarget
+        root.activate({action: "keyboard"}, 1)
+        check.tryCompare(owner, "visible", true)
+        find(owner.view, "oskKey"+a.index).forceActiveFocus()
+        check.compare(widgets.oskTarget, search, "a keyboard control retains the selected editor")
+        owner.view.activate(a.index)
+        check.tryCompare(search, "text", "a")
+        owner.view.arm(a.index)
+
+        root.phase = "shared SSH editors"
+        widgets.currentPage = "ssh"
+        check.tryCompare(owner, "visible", false)
+        check.compare(owner.view.armed, -1, "card switch cancels a pending key")
+        check.tryVerify(() => findWidget(widgets.cardFor("ssh"), item => typeof item.openForm === "function")?.available)
+        const ssh = findWidget(widgets.cardFor("ssh"), item => typeof item.openForm === "function")
+        ssh.openForm("import")
+        check.tryVerify(() => widgets.oskTarget?.Accessible.name === "Pasted SSH private key")
+        const pasted = widgets.oskTarget
+        owner.show()
+        const view = owner.view
+        check.tryCompare(owner, "visible", true)
+        view.activate(a.index)
+        check.tryCompare(pasted, "text", "a")
+        view.arm(a.index)
+        const passphrase = findWidget(ssh, item => item.Accessible.name === "SSH key passphrase")
+        passphrase.forceActiveFocus()
+        check.tryCompare(widgets, "oskTarget", passphrase)
+        check.verify(owner.visible && owner.view === view && view.armed === -1,
+            "editor switch keeps the keyboard and cancels the old gesture")
+        view.release(a.index)
+        check.compare(passphrase.text, "", "late release cannot type into another shell editor")
+        check.compare(pasted.text, "a", "late release cannot type into the old shell editor")
+        view.activate(a.index)
+        check.tryCompare(passphrase, "text", "a")
+        check.compare(count(), before, "none of the shell editors spawn external delivery")
+        check.mouseClick(find(view, "keyboardHide"))
+        check.verify(!owner.visible && passphrase.activeFocus, "Hide restores the new editor")
+        widgets.shown = false
+        compositor.activeWindowAddress = second.address
     }
     function headerHide(locked) {
         session.lockRequested = locked
@@ -254,6 +403,7 @@ ShellRoot {
             check.tryCompare(owner, "busy", false, 4000)
             check.compare(count(), 5, "fresh invocation recovers after failed startup")
             owner.hide()
+            shellPassword()
             geometry(false); geometry(true)
             headerHide(false); headerHide(true)
             console.log("KEYBOARD_OWNER_PASSED"); Qt.quit()
@@ -261,10 +411,17 @@ ShellRoot {
     }}
 }
 '''
+# Exercise the existing radial entry through its real handler and the real owner.
+radial = (source / "quickshell/deck/DeckOverlay.qml").read_text()
+radial_activate = re.search(r"    function activate\([^\n]*\) \{[\s\S]*?^    \}", radial, re.M)
+assert radial_activate is not None
+qml = qml.replace("__RADIAL_ACTIVATE__", radial_activate[0])
+
 with tempfile.TemporaryDirectory(prefix="icewine-keyboard-") as directory:
     root = Path(directory)
     (root / "icewine").mkdir()
     (root / "icewine/modules").symlink_to(source / "quickshell/modules")
+    (root / "config").symlink_to(source / "quickshell/config")
     (root / "icewine/theme").symlink_to(root / "theme")
     config = theme_fixture(source, root, os.environ.get("TEST_KEYBOARD_THEME", "tokyo-night"))
     # Offscreen has no layer-shell PanelWindow backend. Substitute only that
@@ -278,7 +435,7 @@ with tempfile.TemporaryDirectory(prefix="icewine-keyboard-") as directory:
     owner = owner.replace("    id: root\n", "    id: root\n    property alias deliveryProcess: delivery\n    property Item fixtureHost\n", 1)
     start = owner.index("    PanelWindow {")
     end = owner.index("        KeyboardView {", start)
-    owner = owner[:start] + "    Item { parent: root.fixtureHost; width: root.fixtureHost.width; height: root.fixtureHost.height; visible: root.desktopVisible && !root.session.locked\n" + owner[end:]
+    owner = owner[:start] + "    Item { id: desktopWindow; readonly property Item contentItem: desktopWindow; parent: root.fixtureHost; width: root.fixtureHost.width; height: root.fixtureHost.height; visible: root.desktopVisible && !root.session.locked\n" + owner[end:]
     (root / "owner/KeyboardController.qml").write_text(owner)
     (root / "bin").mkdir()
     (root / "empty-path").mkdir()
@@ -295,6 +452,12 @@ time.sleep(6 if pathlib.Path(os.environ["TEST_KEYBOARD_CONTROL"]).read_text() ==
 sys.exit(1 if pathlib.Path(os.environ["TEST_KEYBOARD_CONTROL"]).read_text() == "fail" else 0)
 ''')
     fake.chmod(0o755)
+    ssh = root / "bin/icewine-ssh"
+    ssh.write_text("#!" + sys.executable + "\n" + '''import json, sys
+assert json.load(sys.stdin) == {"action": "status"}
+print('{"available":true,"entries":[]}')
+''')
+    ssh.chmod(0o755)
     (root / "shell.qml").write_text(qml)
     env = dict(os.environ, PATH=str(root / "bin")+":"+os.environ["PATH"], QT_QPA_PLATFORM="offscreen",
                QT_QUICK_BACKEND="software", QT_IM_MODULE="qtvirtualkeyboard", QT_VIRTUALKEYBOARD_DESKTOP_DISABLE="1",
@@ -313,4 +476,4 @@ sys.exit(1 if pathlib.Path(os.environ["TEST_KEYBOARD_CONTROL"]).read_text() == "
     # This synthetic input is logged only by the explicit fake developer backend.
     commands = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
     assert commands == [["-M", "ctrl", "-k", "U0061", "-m", "ctrl"]] * 5, commands
-print("PASS: real delivery FailedToStart (0 started/0 exited) versus shell exit127 (1/1), constant production argv/stdin privacy, lock/busy/reopen/no-backlog exact fake-wtype argv, desktop/lock bounded geometry/edge and wide-key reachability/controller and keyboard navigation, mouse/touch Hide, always-draggable header and remembered reopen position and input cancellation")
+print("PASS: Wi-Fi, search and SSH same-surface input/no external delivery/Hide focus/editor and card switch cancellation; real delivery FailedToStart (0 started/0 exited) versus shell exit127 (1/1), constant production argv/stdin privacy, lock/busy/reopen/no-backlog exact fake-wtype argv, desktop/lock bounded geometry/edge and wide-key reachability/controller and keyboard navigation, mouse/touch Hide, always-draggable header and remembered reopen position and input cancellation")

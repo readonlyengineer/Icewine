@@ -2135,6 +2135,36 @@ ShellRoot {
                     input.compare(stack.cards[0].accent.toString(), Theme.Palette.primary.toString())
                     input.verify(stack.cards[0].implicitHeight > 0)
                 }
+                // Password ownership suppresses card.active; the editor remains a shell OSK target.
+                host.cardStacks = [{id: "wifi", modules: ["network"]}]
+                host.currentPage = "network"
+                input.wait(40)
+                function findWifi(item) {
+                    if (item.passwordNetwork !== undefined) return item
+                    for (const child of item.children ?? []) {
+                        const page = findWifi(child)
+                        if (page) return page
+                    }
+                    return null
+                }
+                const wifi = findWifi(host.cardFor("network"))
+                wifi.passwordNetwork = {name: "Fixture Wi-Fi"}
+                input.verify(!host.cardFor("network").active && !stack.available)
+                host.focusInitial()
+                input.tryVerify(() => host.oskTarget?.acceptsWidgetOsk === true,
+                    1000, "Password keeps a reachable shell target while navigation is blocked")
+                const password = host.oskTarget
+                input.compare(password.Accessible.name, "Wi-Fi password")
+                host.shown = false
+                input.compare(host.oskTarget, null, "Dismissal withdraws shell delivery target")
+                host.shown = true
+                host.focusInitial()
+                input.tryCompare(host, "oskTarget", password)
+                host.engaged = false
+                input.compare(host.oskTarget, null, "Hover preview cannot own shell credential input")
+                host.engaged = true
+                wifi.closePassword()
+                input.compare(host.oskTarget, null, "Cancel withdraws shell delivery target")
                 host.cardStacks = []
                 input.wait(30)
                 input.compare(stack.cards.length, 0)
