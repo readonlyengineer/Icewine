@@ -536,6 +536,18 @@ ShellRoot {
                 console.log("FULLSCREEN_FLOW_PASSED")
             }
             function check() {
+                for (const [appId, ipcClass, expected] of [
+                    ["", "gamescope", "gamescope"],
+                    [undefined, "gamescope", "gamescope"],
+                    ["other", "gamescope", "other"],
+                    ["gamescope", "other", "gamescope"],
+                    ["", undefined, ""]
+                ]) {
+                    Hyprland.activeToplevel = {wayland: {appId}, lastIpcObject: {class: ipcClass}}
+                    compare(workspaceCompositor.activeWindowClass, expected)
+                }
+                Hyprland.activeToplevel = null
+                compare(workspaceCompositor.activeWindowClass, "")
                 // A pending OSK request is the sole owner after physical release.
                 // Cancelling it on explicit focus must not restore the old app.
                 Config.Settings.widgetSelections = {barBehaviour: "keyboard", oskAccess: "topbar"}

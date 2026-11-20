@@ -2,14 +2,14 @@ function gamescopeWindow(toplevels, pid) {
     if (!Number.isSafeInteger(pid) || pid <= 0)
         return null
     return Array.from(toplevels || []).find(window => String(
-        window.wayland?.appId ?? window.lastIpcObject?.class ?? "") === "gamescope"
+        window.wayland?.appId || window.lastIpcObject?.class || "") === "gamescope"
         && Number(window.lastIpcObject?.pid) === pid)
 }
 
 function steamWindow(toplevels) {
     return Array.from(toplevels || []).find(window => {
         const identity = String(window.wayland?.appId
-            ?? window.lastIpcObject?.class ?? "").toLowerCase()
+            || window.lastIpcObject?.class || "").toLowerCase()
         return identity === "steam" || identity === "com.valvesoftware.steam"
     })
 }

@@ -43,6 +43,21 @@ assert.equal(launcher.gamescopeWindow([{lastIpcObject: {class: "steam"}}, existi
 for (const identity of ["Steam", "steam", "com.valvesoftware.Steam"])
     assert.equal(launcher.steamWindow([{lastIpcObject: {class: identity}}])?.lastIpcObject.class,
         identity, "An already-running outer Steam window is reused")
+for (const appId of ["", undefined]) {
+    const gamescope = {wayland: {appId}, lastIpcObject: {class: "gamescope", pid: 481}}
+    assert.equal(launcher.steamLaunchAction([gamescope], false, 481).window, gamescope,
+        "Missing native identity still reuses the managed Gamescope window")
+    assert.equal(launcher.gamescopeWindow([gamescope], 999), undefined,
+        "IPC identity does not bypass Gamescope PID ownership")
+    const steam = {wayland: {appId}, lastIpcObject: {class: "com.valvesoftware.Steam"}}
+    assert.equal(launcher.steamWindow([steam]), steam, "Missing native identity falls back for Steam")
+}
+const conflictingId = {wayland: {appId: "other"}, lastIpcObject: {class: "gamescope", pid: 481}}
+assert.equal(launcher.gamescopeWindow([conflictingId], 481), undefined,
+    "Nonempty native ID remains authoritative for Gamescope")
+conflictingId.lastIpcObject.class = "Steam"
+assert.equal(launcher.steamWindow([conflictingId]), undefined,
+    "Nonempty native ID remains authoritative for Steam")
 assert.equal(launcher.existingSteamWindow([{lastIpcObject: {class: "steam"}}, existing], 481), existing,
     "Managed Gamescope takes precedence over an outer Steam window")
 assert.equal(launcher.steamLaunchAction([existing], false, 481).action, "focus",

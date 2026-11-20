@@ -45,8 +45,8 @@ QtObject {
 
     readonly property string activeWindowClass: String(
         Hyprland.activeToplevel?.wayland?.appId
-            ?? Hyprland.activeToplevel?.lastIpcObject?.class
-            ?? "")
+            || Hyprland.activeToplevel?.lastIpcObject?.class
+            || "")
 
     function activateWindow(address) {
         const window = Hyprland.toplevels.values.find(window => window.address === address)
