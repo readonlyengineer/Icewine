@@ -34,12 +34,15 @@ Flickable {
         unprotected.checked = false
         permanent.checked = false
     }
-    function cancel() {
+    function cancel(keepRefresh = false) {
         clearSecrets()
         form = ""
         contentY = 0
         publicKey = ""
         pending = null
+        if (!keepRefresh) backend.refreshOnExit = false
+        // Cancelled mutations can still report a saved key or an unconfirmed rollback.
+        if (busy && backend.checkingStatus) backend.discardStatus = true
         if (backend.running) backend.signal(15)
     }
     function request(action, publicValue = "") {
@@ -63,6 +66,8 @@ Flickable {
         error = ""
         message = ""
         busy = true
+        backend.checkingStatus = action === "status"
+        backend.discardStatus = false
         backend.stdinEnabled = true
         deadline.restart()
         backend.running = true
@@ -96,6 +101,7 @@ Flickable {
     onActiveChanged: {
         if (!active) cancel()
         else if (!busy) request("status")
+        else if (backend.discardStatus) backend.refreshOnExit = true
     }
     Component.onDestruction: cancel()
     Keys.onEscapePressed: event => {
@@ -107,13 +113,17 @@ Flickable {
         id: deadline
         interval: 40000
         onTriggered: {
-            root.cancel()
+            root.cancel(true) // A pending refocus still needs a fresh read after a late exit.
             root.error = "SSH request timed out. Refresh to check the agent."
             if (!backend.running) root.busy = false
         }
     }
     Process {
         id: backend
+        property bool checkingStatus: false
+        property bool discardStatus: false
+        property bool refreshOnExit: false
+
         command: ["icewine-ssh"]
         stdinEnabled: true
         stdout: StdioCollector { id: output }
@@ -123,10 +133,19 @@ Flickable {
             root.pending = null
             stdinEnabled = false
         }
-        onExited: (code, status) => {
+        function finish(code, status) {
+            const discard = discardStatus
+            const refresh = refreshOnExit
+            checkingStatus = false
+            discardStatus = false
+            refreshOnExit = false
             deadline.stop()
             root.pending = null
             root.busy = false
+            if (discard) {
+                if (refresh) Qt.callLater(() => root.request("status"))
+                return
+            }
             try {
                 if (code !== 0 || status !== 0) throw new Error("failed")
                 const state = JSON.parse(output.text)
@@ -140,6 +159,9 @@ Flickable {
                 root.error = "SSH request cancelled or unavailable. Refresh to check the agent."
             }
         }
+        onExited: (code, status) => finish(code, status)
+        // FailedToStart emits runningChanged without exited.
+        onRunningChanged: if (!running && root.busy) finish(1, 1)
     }
     Process {
         id: copy

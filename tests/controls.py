@@ -978,6 +978,7 @@ ShellRoot {
     function settleCards(page) {
         networkKeys.tryCompare(page, "exchanging", false, 900)
     }
+    FileView { id: sshFixtureMode; path: Qt.resolvedUrl("ssh-mode"); blockLoading: true; blockWrites: true }
     function checkSsh(page, first, second) {
         const third = root.findAccessible(networkPages, "SSH Keyring card")
         if (!third || page.cards.length !== 3) throw new Error("SSH is not the third network card")
@@ -992,6 +993,28 @@ ShellRoot {
         const ssh = descendants(third.parent, item => typeof item.openForm === "function")[0]
         networkKeys.tryCompare(ssh, "busy", false)
         networkKeys.tryCompare(ssh, "available", true)
+        const refocusWarnings = []
+        const recordWarning = () => { if (ssh.error) refocusWarnings.push(ssh.error) }
+        ssh.errorChanged.connect(recordWarning)
+        sshFixtureMode.setText("cancel-status")
+        ssh.request("status")
+        networkKeys.tryVerify(() => {
+            sshFixtureMode.reload()
+            return sshFixtureMode.text() === "refocus-status"
+        }, 1500)
+        networkPages.shown = false
+        if (ssh.active || !ssh.busy) throw new Error("SSH refocus fixture did not interrupt the running helper")
+        networkPages.shown = true
+        // The replacement read must finish before the periodic poll could run.
+        networkKeys.tryCompare(ssh, "message", "Refocus status received", 2000)
+        ssh.errorChanged.disconnect(recordWarning)
+        if (refocusWarnings.length || !ssh.available) throw new Error("Cancelled SSH status flashed a warning on refocus")
+        sshFixtureMode.setText("fail-status")
+        ssh.request("status")
+        networkKeys.tryCompare(ssh, "error", "SSH request cancelled or unavailable. Refresh to check the agent.")
+        ssh.request("status")
+        networkKeys.tryCompare(ssh, "busy", false)
+        networkKeys.tryCompare(ssh, "error", "")
         root.findAccessible(ssh, "Import SSH key").click()
         const primaryImport = root.findAccessible(ssh, "Import SSH key")
         if (!primaryImport.primary || primaryImport.height !== 34
@@ -2969,10 +2992,26 @@ for line in sys.stdin:
 ''')
     clipboard_command.chmod(0o755)
     ssh_command = root / "bin/icewine-ssh"
-    ssh_command.write_text("#!" + sys.executable + "\n" + '''import json, sys, time
+    ssh_command.write_text("#!" + sys.executable + "\n" + '''import json, pathlib, signal, sys, time
 request = json.load(sys.stdin)
 if request["action"] == "generate": time.sleep(2)
 message = ""
+if request["action"] == "status":
+    mode_path = pathlib.Path(__file__).resolve().parent.parent / "ssh-mode"
+    mode = mode_path.read_text() if mode_path.exists() else ""
+    if mode == "cancel-status":
+        def cancelled(*_):
+            print(json.dumps(dict(entries=[], available=False, error="Cancelled")), flush=True)
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, cancelled)
+        mode_path.write_text("refocus-status")
+        time.sleep(3)
+    elif mode == "refocus-status":
+        mode_path.write_text("")
+        message = "Refocus status received"
+    elif mode == "fail-status":
+        mode_path.write_text("")
+        sys.exit(1)
 if request["action"] == "import" and "path" in request:
     assert request["path"] == "/synthetic/selected-key" and request["passphrase"] == "fixture secret" and request["expectedFingerprint"] == "SHA256:disk", "Selected path mismatch"
     message = "Selected file import received"
