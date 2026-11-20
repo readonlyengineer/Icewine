@@ -322,7 +322,7 @@ const target = "/org/shadowblip/InputPlumber/devices/target/dbus0"
 const deck = controller("../deck/DeckOverlay.qml", {
     keyboard: null, keyboardVisible: false, keyboardReady: false, Menu, opened: true, draining: false, held: {}, acceptArmed: false,
     captured: true, entries: [{action: "screenshot"}], selected: 0,
-    workspace: 1, pendingEntry: null, eventTarget: target,
+    workspace: 1, pendingEntry: null, eventTarget: target, streamGeneration: 0,
     sessionLocked: false, shell, inputError: "",
     Quickshell: {execDetached() {}},
     drainWarning: {restart() {}, stop() {}},

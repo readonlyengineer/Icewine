@@ -38,6 +38,9 @@ Scope {
     property int workspace: 0
     property string monitorName: ""
     readonly property bool gamescopeFocused: compositor.activeWindowClass === "gamescope"
+    property int streamGeneration: 0
+    property bool streamRetired: false
+    property bool capturePending: false
     property bool streamReady: false
     property string eventTarget: ""
     property string appliedRoute: ""
@@ -46,7 +49,7 @@ Scope {
     readonly property string wantedRoute: Menu.inputRoute(
         gamescopeFocused, opened || shell.widgetEngaged, sessionLocked, draining, streamReady,
         keyboardVisible)
-    readonly property bool captured: appliedRoute === "overlay" && !gate.running && wantedRoute === "overlay"
+    readonly property bool captured: appliedRoute === "overlay" && !capturePending && !gate.running && wantedRoute === "overlay"
 
     Connections {
         target: root.keyboard
@@ -63,6 +66,7 @@ Scope {
         if (gate.running)
             return
         requestedRoute = wantedRoute
+        capturePending = true
         gate.exec(["icewine-inputplumber-intercept", requestedRoute])
     }
     onWantedRouteChanged: reconcile()
@@ -145,8 +149,10 @@ Scope {
         pendingEntry = null
         if (entry) {
             const generation = shell.focusGeneration
+            const inputGeneration = streamGeneration
             Qt.callLater(function() {
-                if (!root.sessionLocked && !root.opened && generation === root.shell.focusGeneration)
+                if (!root.sessionLocked && !root.opened && generation === root.shell.focusGeneration
+                        && inputGeneration === root.streamGeneration)
                     root.activate(entry, launchWorkspace)
             })
         }
@@ -160,9 +166,13 @@ Scope {
         if (entry.action === "screenshot") shell.instantHandoff(true)
         else shell.handoff()
         if (entry.action === "screenshot") {
-            Qt.callLater(() => Quickshell.execDetached([
-                "icewine", "screenshot"
-            ]))
+            const generation = shell.focusGeneration
+            const inputGeneration = streamGeneration
+            Qt.callLater(function() {
+                if (!root.sessionLocked && !root.opened && generation === root.shell.focusGeneration
+                        && inputGeneration === root.streamGeneration)
+                    Quickshell.execDetached(["icewine", "screenshot"])
+            })
         } else if (entry.action === "close") {
             compositor.dispatch("hl.dsp.window.close()")
         } else if (entry.action === "fullscreen") {
@@ -185,8 +195,9 @@ Scope {
             streamReady = eventTarget !== ""
             return
         }
-        if (line.indexOf("does not have an owner") >= 0
-                || (line.indexOf("InterfacesRemoved") >= 0 && line.indexOf(eventTarget) >= 0)) {
+        const removed = line.match(/^\/[^:]*: org\.freedesktop\.DBus\.ObjectManager\.InterfacesRemoved \((?:objectpath )?'([^']+)',/)
+        if (line.indexOf("does not have an owner") >= 0 || removed?.[1] === eventTarget) {
+            retireStream()
             events.running = false
             return
         }
@@ -210,19 +221,53 @@ Scope {
         }
     }
 
+    function finishCapture(code) {
+        appliedRoute = code === 0 ? requestedRoute : ""
+        capturePending = false
+        if (code === 0 && keyboardVisible && requestedRoute === "overlay")
+            keyboardReady = Menu.neutral(held)
+        inputError = code === 0 ? "" : "Controller capture failed; check the Quickshell journal."
+        if (code !== 0)
+            gateRetry.restart()
+        else if (appliedRoute !== wantedRoute)
+            Qt.callLater(root.reconcile)
+    }
+
+    function retireStream() {
+        if (streamRetired)
+            return
+        streamRetired = true
+        streamGeneration++
+        pendingEntry = null
+        acceptArmed = false
+        keyboard?.view.cancel()
+        keyboardReady = false
+        streamReady = false
+        eventTarget = ""
+        appliedRoute = ""
+        // Ponytail: the stream has no state snapshot. Retain known holds until
+        // matching releases; automatic recovery needs a verified neutral snapshot.
+        drainInput()
+        reconcile()
+        finishClose()
+    }
+
+    function updateStreamProcess(running) {
+        if (running) {
+            streamRetired = false
+        } else {
+            retireStream()
+            reconnect.restart()
+        }
+    }
+
     Process {
         id: gate
         stderr: SplitParser { onRead: data => console.warn("Deck input:", data) }
-        onExited: function(code) {
-            root.appliedRoute = code === 0 ? root.requestedRoute : ""
-            if (code === 0 && root.keyboardVisible && root.requestedRoute === "overlay")
-                root.keyboardReady = Menu.neutral(root.held)
-            root.inputError = code === 0 ? "" : "Controller capture failed; check the Quickshell journal."
-            if (code !== 0)
-                gateRetry.restart()
-            else if (root.appliedRoute !== root.wantedRoute)
-                Qt.callLater(root.reconcile)
-        }
+        onExited: code => root.finishCapture(code)
+        // Normal exits settle capturePending before runningChanged. FailedToStart
+        // emits only runningChanged, and must take the same retry path.
+        onRunningChanged: if (!running && root.capturePending) root.finishCapture(-1)
     }
     Timer { id: gateRetry; interval: 500; onTriggered: root.reconcile() }
 
@@ -231,17 +276,8 @@ Scope {
         command: ["icewine-inputplumber-intercept", "events"]
         stdout: SplitParser { onRead: data => root.receive(data) }
         stderr: SplitParser { onRead: data => console.warn("Deck events:", data) }
-        // Ponytail: stream-retirement changes await a demonstrated stale action; then cancel pending work while preserving held-input safety.
-        onExited: {
-            root.keyboard?.view.cancel()
-            root.keyboardReady = false
-            root.streamReady = false
-            root.eventTarget = ""
-            root.appliedRoute = ""
-            root.reconcile()
-            root.finishClose()
-            reconnect.restart()
-        }
+        // runningChanged also covers FailedToStart, which emits no exited signal.
+        onRunningChanged: root.updateStreamProcess(running)
     }
     Timer { id: reconnect; interval: 1500; onTriggered: events.running = true }
 
