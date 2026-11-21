@@ -258,6 +258,8 @@ in {
     assert !(optIn.systemd.services ? icewine-init);
     assert !(optIn.systemd.user.services.icewine.serviceConfig ? ExecStartPre);
     assert !(optIn.system.userActivationScripts ? icewine);
+    assert !(lib.hasInfix "icewine-theme refresh-generated" icewineOff.system.userActivationScripts.script);
+    assert lib.hasInfix "icewine-theme refresh-generated" optIn.system.userActivationScripts.script;
     assert !(hasPackage "kitty" desktop.users.users.demo.packages);
     assert hasPackage "xdg-terminal-exec" optIn.environment.systemPackages;
     assert !(hasPackage "nano" desktop.users.users.demo.packages);

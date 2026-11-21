@@ -229,6 +229,12 @@ in {
       ICEWINE_AUTHENTICATION_REQUIRED = if cfg.authenticationRequired then "true" else "false";
       ICEWINE_KITTY_PRESET = if cfg.terminal.enable then "true" else "false";
     };
+    system.userActivationScripts.icewineTheme.text = ''
+      if [ "$(${pkgs.coreutils}/bin/id -un)" = ${lib.escapeShellArg cfg.user} ] &&
+        ! ${themeCli}/bin/icewine-theme refresh-generated; then
+        echo "Icewine: could not refresh the generated theme." >&2
+      fi
+    '';
   systemd.user.services.icewine = lib.mkIf cfg.desktop.enable {
     description = "Icewine desktop shell";
     partOf = [ "graphical-session.target" ];

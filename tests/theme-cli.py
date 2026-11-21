@@ -225,6 +225,87 @@ with tempfile.TemporaryDirectory() as temporary:
     metadata.write_text(str(now + 1) + "\n")
     assert age() == "input date is in the future"
 print("PASS: retained Fastfetch render follows active generation metadata offline")
+
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    config = root / "config"
+    state = root / "state/icewine"
+    current = config / "icewine/current"
+    new_assets = root / "new-assets"
+    shutil.copytree(assets, new_assets)
+    changed_templates = ("kitty.conf", "ls-colors.sh")
+    for name in changed_templates:
+        with (new_assets / "templates" / theme.TEMPLATES[name]).open("a") as template:
+            template.write("# updated generation\n")
+    env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(config),
+               XDG_STATE_HOME=str(state.parent), XDG_DATA_HOME=str(root / "data"),
+               ICEWINE_THEME_ASSETS=str(assets), ICEWINE_THEME_POLICY="",
+               ICEWINE_GTK_ENABLE="false", WAYLAND_DISPLAY="", HYPRLAND_INSTANCE_SIGNATURE="")
+
+    def activate(generation=new_assets):
+        result = subprocess.run(
+            [sys.executable, str(script), "refresh-generated"],
+            env=dict(env, ICEWINE_THEME_ASSETS=str(generation), ICEWINE_GTK_ENABLE="true",
+                     WAYLAND_DISPLAY="test", HYPRLAND_INSTANCE_SIGNATURE="test", PATH="/no-live-services"),
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 0 and not result.stdout and not result.stderr, result
+
+    activate()
+    assert not config.exists() and not state.parent.exists() and not (root / "data").exists()
+    state.mkdir(parents=True)
+    (state / "theme").write_text("dracula\n")
+    (state / "transparency").write_text("low\n")
+    subprocess.run([sys.executable, str(script), "apply"], env=env, check=True, capture_output=True)
+    previous = current.readlink()
+    editable = config / "kitty/kitty.conf"
+    editable.parent.mkdir()
+    editable.write_text("User config\n")
+    consumer = config / "kitty/theme.conf"
+    consumer.symlink_to(current / "kitty.conf")
+    direct = config / "kitty/retained.conf"
+    direct.symlink_to(previous / "kitty.conf")
+    unknown = previous.parent / ("f" * 64)
+    unknown.mkdir()
+    unknown_palette = unknown / "palette.json"
+    unknown_palette.write_bytes(b"Personal files")
+    unknown_palette.chmod(0o444)
+    activate()
+    upgraded = current.readlink()
+    assert upgraded != previous
+    assert all(b"# updated generation\n" in (current / name).read_bytes() for name in changed_templates)
+    assert json.loads((current / "palette.json").read_text())["themeId"] == "dracula"
+    assert "background_opacity 0.80" in (current / "kitty.conf").read_text()
+    assert (state / "theme").read_bytes() == b"dracula\n"
+    assert (state / "transparency").read_bytes() == b"low\n"
+    assert editable.read_bytes() == b"User config\n"
+    assert consumer.readlink() == current / "kitty.conf" and consumer.resolve() == upgraded / "kitty.conf"
+    assert direct.resolve(strict=True) == previous / "kitty.conf"
+    assert unknown_palette.read_bytes() == b"Personal files"
+    assert not (root / "data").exists() and not (config / "gtk-3.0").exists()
+    link_inode = current.lstat().st_ino
+    activate()
+    assert current.readlink() == upgraded and current.lstat().st_ino == link_inode
+    activate(assets)
+    assert current.readlink() == previous
+
+    modified = previous / "kitty.conf"
+    modified.chmod(0o644)
+    content = modified.read_bytes()
+    modified.write_bytes(content.replace(b"\n", b"\r\n"))
+    modified.chmod(0o444)
+    activate()
+    assert current.readlink() == previous and b"\r\n" in modified.read_bytes()
+    current.unlink()
+    current.symlink_to(unknown)
+    activate()
+    assert current.readlink() == unknown and unknown_palette.read_bytes() == b"Personal files"
+    current.unlink()
+    current.symlink_to(root)
+    activate()
+    assert current.readlink() == root
+print("PASS: generated-only refresh advances multiple templates and preserves preferences and ownership across rollback")
+
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
     config, state = root / "config", root / "state"
@@ -389,14 +470,19 @@ with tempfile.TemporaryDirectory() as temporary:
             and path != unrelated] == [current.resolve()]
     assert unrelated.is_dir() and (external / "keep").read_text() == "user data"
     previous = current.resolve()
-    with mock.patch.object(Path, "rename", side_effect=PermissionError(errno.EACCES, "denied")):
-        try:
-            module.publish(concurrent_config, {"palette.json": "changed\n"})
-        except PermissionError:
-            pass
-        else:
-            raise AssertionError("publication must propagate non-collision errors")
+    for expected in (None, previous):
+        with mock.patch.object(Path, "rename", side_effect=PermissionError(errno.EACCES, "denied")):
+            try:
+                module.publish(concurrent_config, {"palette.json": "changed\n"}, expected=expected)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError("publication must propagate non-collision errors")
     assert current.resolve() == previous and (current / "palette.json").is_file()
+    module.publish(concurrent_config, {"palette.json": "concurrent Apply\n"})
+    applied = current.readlink()
+    module.publish(concurrent_config, {"palette.json": "obsolete refresh\n"}, expected=previous)
+    assert current.readlink() == applied and (current / "palette.json").read_text() == "concurrent Apply\n"
     # File ownership is action-specific, independent of the host distribution.
     for name, old, new in (("theme", "catppuccin-mocha", "dracula"),
                            ("transparency", "high", "low"),
