@@ -8,8 +8,8 @@ package.loaded["icewine.modules.WindowPolicy"] = {
     refresh_autofullscreen = function() reconciliations = reconciliations + 1 end,
 }
 local ws = {
-    { id = 1, config_name = "1" }, { id = 2, config_name = "2" },
-    { id = -1337, config_name = "name:old" }, { id = -99, config_name = "special:scratch" },
+    { id = 1, addressable_name = "1" }, { id = 2, addressable_name = "2" },
+    { id = -1337, addressable_name = "name:old" }, { id = -99, addressable_name = "special:scratch" },
 }
 local default = "scrolling"
 local deferred = false
@@ -19,7 +19,7 @@ local function refresh()
         local layout = default
         workspace.gaps_in = 0
         for _, rule in ipairs(native) do
-            if rule.enabled and rule.workspace:match("^%s*(.-)%s*$") == workspace.config_name then
+            if rule.enabled and rule.workspace:match("^%s*(.-)%s*$") == workspace.addressable_name then
                 layout = rule.layout
                 if rule.gaps_in then workspace.gaps_in = rule.gaps_in end
             end
@@ -84,7 +84,7 @@ for index, name in pairs({[3] = "name:new", [4] = "special:new"}) do
     local captured = identity(original.id)
     local stored = assert(io.open(root .. "/runtime/hypr/fixture/icewine-layouts", "r"))
     local before = stored:read("*a"); stored:close()
-    ws[index] = {id = original.id, config_name = name}
+    ws[index] = {id = original.id, addressable_name = name}
     hl.workspace_rule({workspace = name, layout = "master"})
     for _, layout in ipairs({"dwindle", "default"}) do
         local ok, error = pcall(layouts.select, original.id, captured, layout)

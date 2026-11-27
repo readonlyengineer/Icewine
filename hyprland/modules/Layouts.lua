@@ -68,7 +68,7 @@ local function workspace(id, identity)
     -- Scan by ID: negative named/special IDs are relative selectors in Hyprland.
     for _, ws in ipairs(hl.get_workspaces()) do
         if ws.id == id then
-            if identity then assert(encode(ws.config_name) == identity, "Workspace identity changed") end
+            if identity then assert(encode(ws.addressable_name) == identity, "Workspace identity changed") end
             return ws
         end
     end
@@ -79,7 +79,7 @@ function M.select(id, identity, layout)
     assert(layout == "default" or supported[layout], "Unsupported layout")
     assert(type(identity) == "string", "Invalid workspace identity")
     local ws = workspace(id, identity)
-    local selector = ws.config_name
+    local selector = ws.addressable_name
     local nextChoices = {}
     for key, value in pairs(choices) do nextChoices[key] = value end
     nextChoices[selector] = layout ~= "default" and layout or nil
@@ -93,7 +93,7 @@ function M.select(id, identity, layout)
 end
 
 function M.autofullscreen(ws, fallback)
-    local enabled = ws and fullscreen[ws.config_name]
+    local enabled = ws and fullscreen[ws.addressable_name]
     if enabled == nil then return fallback end
     return enabled
 end
@@ -104,7 +104,7 @@ function M.select_autofullscreen(id, identity, enabled)
     local ws = workspace(id, identity)
     local nextFullscreen = {}
     for key, value in pairs(fullscreen) do nextFullscreen[key] = value end
-    nextFullscreen[ws.config_name] = enabled
+    nextFullscreen[ws.addressable_name] = enabled
     save(choices, nextFullscreen)
     fullscreen = nextFullscreen
     require("icewine.modules.WindowPolicy").refresh_autofullscreen()
@@ -116,7 +116,7 @@ function M.status(id)
     local default = hl.get_config("general.layout")
     default = supported[default] and default or "unknown"
     return string.format('{"workspace":%d,"identity":"%s","effective":"%s","default":"%s","override":"%s","autofullscreen":%s}',
-        id, encode(ws.config_name), effective, default, choices[ws.config_name] or "",
+        id, encode(ws.addressable_name), effective, default, choices[ws.addressable_name] or "",
         tostring(require("icewine.modules.WindowPolicy").autofullscreen(ws)))
 end
 
