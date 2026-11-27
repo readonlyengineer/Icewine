@@ -977,6 +977,42 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
             for options_ in ({"widget_linked":True}, {"widget_supported":False}, {"widget_policy":"barScale,widgetScale"}):
                 run(page(1)+down*(6+index)+right+esc, state(), **options_)
                 assert not saves()
+        for index, (name, label, typed, percent) in enumerate((
+                ("barScale", "Topbar size", "1.25×".encode(), 125),
+                ("widgetScale", "Widget size", b"1.26", 126))):
+            opening = page(1)+down*(6+index)+enter
+            run(opening+typed+enter+esc, state(), size=(24,80), capture="scaling-edit-"+name)
+            assert len(saves()) == 1 and saves()[0][2:] == [f"{name}={percent}"]
+            assert any(label in line and f"{percent / 100:.2f}×" in line
+                       for frame in last_frames if b"Widget preferences saved" in frame
+                       for line in frame.decode().splitlines())
+            assert any(b"Enter: Save  Esc: Cancel" in frame and b"[_]" in frame
+                       and all(label in frame for label in (b"Theme", b"Topbar size", b"Widget size"))
+                       for frame in last_frames)
+            run(opening+b"1.75"+esc+esc, state(), widgets={name:137})
+            assert not saves() and "1.37×".encode() in last_frames[-1]
+            for options_ in ({"widget_linked":True}, {"widget_supported":False},
+                             {"widget_policy":"barScale,widgetScale"}):
+                run(page(1)+esc, state(), **options_)
+                frame = last_frames[-1].decode().splitlines()
+                y, line = next((i, line) for i, line in enumerate(frame) if label in line)
+                run(page(1)+click(line.index(label)+1, y+1)+typed+esc, state(), **options_)
+                assert not saves() and b"Ctrl+U: Clear" not in last_output
+
+        opening = page(1)+down*7+enter
+        for invalid in (b"", b"1q", b"0.49", b"2.01", b"1.251"):
+            run(opening+invalid+enter+esc+esc, state(), widgets={"widgetScale":137})
+            assert not saves() and b"up to two decimal places" in last_output
+            assert "1.37×".encode() in last_frames[-1]
+        # Keep the draft local until confirmation, including correction of invalid input.
+        run(opening+b"bad"+enter+b"\x152.01\x7f0"+enter+esc, state())
+        assert len(saves()) == 1 and saves()[0][2:] == ["widgetScale=200"]
+        run(opening+b"0.50"+enter+esc, state(), widgets={"widgetScale":137})
+        assert len(saves()) == 1 and saves()[0][2:] == ["widgetScale=50"]
+        run(opening+b"1.25"+enter+esc, state(), widget_fail=True, widgets={"widgetScale":137})
+        assert len(saves()) == 1 and b"Widget preferences changed" in last_output
+        assert "1.37×".encode() in last_frames[-1]
+
         for size in ((24,80), (24,160), (48,80)):
             run(page(1)+down*7+right+esc, state(), size=size, capture="scaling-appearance")
             assert save_field("widgetScale") == "110"
@@ -984,7 +1020,7 @@ sys.exit(int(os.environ["TUI_APPLY_EXIT"] if os.path.basename(sys.argv[0]) == "s
                          if b"Widget preferences saved" in frame)
             assert all(any(label in line for line in frame)
                        for label in ("Theme", "Topbar size", "Widget size")), (size, frame)
-        print("PASS: independent Appearance scaling, exact custom values, inclusive bounds and ownership")
+        print("PASS: independent Appearance scaling, typed entry/cancellation, inclusive bounds and ownership")
 
     if options.scaling_only:
         test_scaling()

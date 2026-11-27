@@ -20,6 +20,24 @@ const STEAM: &[&str] = &["none", "native", "flatpak"];
 const LAYOUTS: &[&str] = &["scrolling", "dwindle", "master", "monocle"];
 
 const TRANSPARENCY: &[&str] = &["off", "low", "med", "high"];
+const SCALE_FIELDS: [&str; 2] = ["barScale", "widgetScale"];
+
+fn parse_scale(input: &str) -> Option<u16> {
+    let input = input.trim();
+    let input = input.strip_suffix('×').unwrap_or(input);
+    let (whole, fraction) = input.split_once('.').unwrap_or((input, ""));
+    if !whole.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let fraction = match fraction.as_bytes() {
+        [] => 0,
+        [a] if a.is_ascii_digit() => u16::from(a - b'0') * 10,
+        [a, b] if a.is_ascii_digit() && b.is_ascii_digit() => u16::from(a - b'0') * 10 + u16::from(b - b'0'),
+        _ => return None,
+    };
+    let scale = whole.parse::<u16>().ok()?.checked_mul(100)?.checked_add(fraction)?;
+    (50..=200).contains(&scale).then_some(scale)
+}
 
 fn appearance_command(args: &[&str]) -> io::Result<String> {
     let output = Command::new("icewine").args(args).output()?;
@@ -297,7 +315,7 @@ impl Widgets {
         ownership[7] = match owner { "policy" => Ownership::Policy, "readonly" | "symlink" => Ownership::Readonly, "user" => Ownership::User,
             _ => return Err(io::Error::other("Invalid bar width ownership")) };
         let mut scales = [100; 2];
-        for (index, name) in ["barScale", "widgetScale"].iter().enumerate() {
+        for (index, name) in SCALE_FIELDS.iter().enumerate() {
             let (value, owner) = fields.remove(name).and_then(|value| value.split_once(':'))
                 .ok_or_else(|| io::Error::other("Missing scale setting"))?;
             scales[index] = value.parse::<u16>().ok().filter(|scale| (50..=200).contains(scale) && value == scale.to_string())
@@ -337,6 +355,15 @@ impl Widgets {
         }
     }
 
+    fn save_scale(&mut self, index: usize, scale: u16) -> io::Result<String> {
+        let previous = std::mem::replace(&mut self.scales[index], scale);
+        let result = self.save_subset(&[SCALE_FIELDS[index]]);
+        if result.is_err() {
+            self.scales[index] = previous;
+        }
+        result
+    }
+
     fn save_subset(&mut self, fields: &[&str]) -> io::Result<String> {
         let mut args = vec!["widgets-apply".into(), format!("revision={}", self.revision)];
         args.extend(WIDGETS.iter().enumerate().map(|(index, (id, _, _))| format!("{id}={}", self.enabled[index])));
@@ -346,7 +373,7 @@ impl Widgets {
         args.extend(BAR_SETTINGS.iter().enumerate().map(|(index, (id, _, choices, _))|
             format!("{id}={}", choices[self.bar[index]])));
         args.push(format!("barWidth={}", self.width));
-        args.extend(["barScale", "widgetScale"].iter().enumerate().map(|(index, name)| format!("{name}={}", self.scales[index])));
+        args.extend(SCALE_FIELDS.iter().enumerate().map(|(index, name)| format!("{name}={}", self.scales[index])));
         args = args.into_iter().enumerate().filter_map(|(index, value)|
             (index < 2 || value.split_once('=').is_some_and(|(name, _)| fields.contains(&name))).then_some(value)).collect();
         let text = widget_command(&args)?;
@@ -471,6 +498,7 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
     let mut default_start = 0usize;
     let mut hot_cursor = 0usize;
     let mut hot_edit: Option<(usize, String)> = None;
+    let mut scale_edit: Option<(usize, String)> = None;
     let mut hot_follow = false;
     let mut hot_anchor = None;
     let mut taskbar = widgets.clone();
@@ -611,7 +639,7 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                 frame.render_widget(Paragraph::new(format!("├{}┤", "─".repeat(content.width.saturating_sub(2) as usize))).style(if pane { accent } else { muted }), Rect::new(content.x, content.y + 2, content.width, 1));
                 let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
                 if (page != 3 || subpage != 0) && subpage != 1 {
-                    frame.render_widget(Paragraph::new(if subpage > 0 || (page == 2 && default_chooser.is_some()) { "Tab: Switch pane   Esc: Back" } else if page == 4 && !hot_settings.live { "Saved chords - no managed session. Esc: Close" } else if page == 4 { "↑/↓: Move  Enter: Edit  r: Reset  Esc: Close" } else { "Tab: Switch pane   Esc: Close" }).style(muted), footer);
+                    frame.render_widget(Paragraph::new(if scale_edit.is_some() { "Enter: Save  Esc: Cancel  Ctrl+U: Clear" } else if pane && matches!(current, Control::Scale(_)) { "←/→: Adjust  Enter: Edit  Esc: Close" } else if subpage > 0 || (page == 2 && default_chooser.is_some()) { "Tab: Switch pane   Esc: Back" } else if page == 4 && !hot_settings.live { "Saved chords - no managed session. Esc: Close" } else if page == 4 { "↑/↓: Move  Enter: Edit  r: Reset  Esc: Close" } else { "Tab: Switch pane   Esc: Close" }).style(muted), footer);
                 }
                 let status_bottom = if page == 3 && subpage == 0 { footer.y + 1 } else if subpage > 0 { footer.y - 3 } else { footer.y - 1 };
                 let content_bottom = (if message.is_empty() { status_bottom } else { status_bottom - 3 })
@@ -812,6 +840,14 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                         } else if value.enabled && matches!(value.control, Control::Theme | Control::Wallpaper | Control::Taskbar) {
                             format!("{plain_value}  ›")
                         } else { plain_value.to_string() };
+                        if let Some((scale, draft)) = &scale_edit {
+                            if value.control == Control::Scale(*scale) {
+                                let hidden = draft.chars().count().saturating_sub(12);
+                                let tail: String = draft.chars().skip(hidden).collect();
+                                let prefix = if hidden == 0 { "" } else { "…" };
+                                displayed = format!("[{prefix}{tail}_]");
+                            }
+                        }
                         if plain_value != value.value {
                             displayed.push_str(if Line::from(displayed.as_str()).width() + 12 > body.width as usize - 20 { "\n- Read Only" } else { " - Read Only" });
                         }
@@ -886,12 +922,12 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
             let mut key = match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     if key.code == KeyCode::Char('c') && key.modifiers.contains(event::KeyModifiers::CONTROL) { return Ok(None); }
-                    if key.code == KeyCode::Char('q') && hot_edit.is_none() { KeyCode::Esc }
-                    else if hot_edit.is_some() && key.code == KeyCode::Char('u') && key.modifiers.contains(event::KeyModifiers::CONTROL) { KeyCode::Delete }
+                    if key.code == KeyCode::Char('q') && hot_edit.is_none() && scale_edit.is_none() { KeyCode::Esc }
+                    else if (hot_edit.is_some() || scale_edit.is_some()) && key.code == KeyCode::Char('u') && key.modifiers.contains(event::KeyModifiers::CONTROL) { KeyCode::Delete }
                     else { key.code }
                 }
                 Event::Mouse(mouse) => {
-                    if hot_edit.is_some() { continue; }
+                    if hot_edit.is_some() || scale_edit.is_some() { continue; }
                     if terminal.size()?.width < 80 || terminal.size()?.height < 24 { continue; }
                     match mouse.kind {
                         event::MouseEventKind::Down(event::MouseButton::Left) => {
@@ -929,7 +965,29 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                 _ => continue,
             };
             if terminal.size()?.width < 80 || terminal.size()?.height < 24 {
-                if key == KeyCode::Esc { return Ok(None); } continue;
+                if key == KeyCode::Esc {
+                    if scale_edit.take().is_none() { return Ok(None); }
+                    message.clear();
+                }
+                continue;
+            }
+            if let Some((index, draft)) = &mut scale_edit {
+                match key {
+                    KeyCode::Esc => { scale_edit = None; message.clear(); },
+                    KeyCode::Backspace => { draft.pop(); message.clear(); },
+                    KeyCode::Delete => { draft.clear(); message.clear(); },
+                    KeyCode::Char(character) => { draft.push(character); message.clear(); },
+                    KeyCode::Enter => {
+                        if let Some(scale) = parse_scale(draft) {
+                            message = widgets.save_scale(*index, scale).unwrap_or_else(|error| error.to_string());
+                            scale_edit = None;
+                        } else {
+                            message = "Enter 0.50–2.00 with up to two decimal places".into();
+                        }
+                    },
+                    _ => (),
+                }
+                continue;
             }
             if let Some((action, draft)) = &mut hot_edit {
                 match key {
@@ -1150,12 +1208,14 @@ fn choose(readonly: bool, onboarding: bool, selected: &mut BTreeMap<&str, bool>,
                 }
                 Control::Bar(index) => { if index == 0 { taskbar.bar[0] = if taskbar.bar[0] == 3 { if forward { 0 } else { 2 } } else { (taskbar.bar[0] + if forward { 1 } else { 2 }) % 3 }; } else { cycle(&mut taskbar.bar[index], BAR_SETTINGS[index].2.len(), forward); } },
                 Control::BarWidth => taskbar.width = if forward { (taskbar.width + 1).min(100) } else { taskbar.width.saturating_sub(1).max(50) },
+                Control::Scale(index) if key == KeyCode::Enter => {
+                    scale_edit = Some((index, String::new()));
+                    message.clear();
+                }
                 Control::Scale(index) => {
                     let previous = widgets.scales[index];
-                    widgets.scales[index] = if forward { (previous + 10).min(200) } else { previous.saturating_sub(10).max(50) };
-                    message = match widgets.save_subset(&[if index == 0 { "barScale" } else { "widgetScale" }]) {
-                        Ok(text) => text, Err(error) => { widgets.scales[index] = previous; error.to_string() }
-                    };
+                    let scale = if forward { (previous + 10).min(200) } else { previous.saturating_sub(10).max(50) };
+                    message = widgets.save_scale(index, scale).unwrap_or_else(|error| error.to_string());
                 }
                 Control::Widget(0) => { widgets.enabled[0] = !widgets.enabled[0]; message = match widgets.save_subset(&["notificationToasts"]) { Ok(text) => text, Err(error) => { widgets.enabled[0] = !widgets.enabled[0]; error.to_string() } }; },
                 Control::Steam => { let previous = *steam; cycle(steam, 3, forward); if previous == 0 { selected.insert("gamescope", true); } if *steam == 0 { selected.insert("gamescope", false); } if !handheld_available(*steam, selected) { selected.insert("handheld", false); } },
