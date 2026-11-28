@@ -1,6 +1,10 @@
 { config, lib, pkgs, icewineNixpkgsLastModified ? 0, ... }:
 let
   cfg = config.services.icewine;
+  lock = cfg.shellExtras.flakeLock;
+  inputLastModified = if lock == null then icewineNixpkgsLastModified else
+    builtins.foldl' lib.max 0 (map (node: node.locked.lastModified or 0)
+      (builtins.attrValues (builtins.fromJSON (builtins.readFile lock)).nodes));
   editor = import ../editor/package.nix { inherit pkgs; };
   userHome = config.users.users.${cfg.user}.home;
   configHome = "${userHome}/.config";
@@ -135,7 +139,8 @@ let
       export ICEWINE_THEME_POLICY=${lib.escapeShellArg (if cfg.theme == null then "" else cfg.theme)}
       export ICEWINE_THEME_SKIP=${lib.escapeShellArg (lib.concatStringsSep ":" skippedThemeFiles)}
       export ICEWINE_THEME_GIT_ENABLE=${if cfg.shellExtras.git.enable then "true" else "false"}
-      export ICEWINE_NIXPKGS_LAST_MODIFIED=${toString icewineNixpkgsLastModified}
+      export ICEWINE_NIXPKGS_LAST_MODIFIED=${toString inputLastModified}
+      export ICEWINE_FASTFETCH_UPDATED=${if lock == null then "false" else "true"}
       export XDG_CONFIG_HOME=''${XDG_CONFIG_HOME:-${configHome}}
       export XDG_DATA_HOME=''${XDG_DATA_HOME:-${dataHome}}
       export XDG_STATE_HOME=''${XDG_STATE_HOME:-${stateHome}}
@@ -171,7 +176,8 @@ let
           gamescope = cfg.steam != "none" && cfg.gamescope.enable;
         }))}
       export ICEWINE_THEME_POLICY=${lib.escapeShellArg (if cfg.theme == null then "" else cfg.theme)}
-      export ICEWINE_NIXPKGS_LAST_MODIFIED=${toString icewineNixpkgsLastModified}
+      export ICEWINE_NIXPKGS_LAST_MODIFIED=${toString inputLastModified}
+      export ICEWINE_FASTFETCH_UPDATED=${if lock == null then "false" else "true"}
       export ICEWINE_THEME_GIT_ENABLE=${if cfg.shellExtras.git.enable then "true" else "false"}
       exec python3 ${../scripts/manage} "$@"
     '';
@@ -223,7 +229,7 @@ in {
     environment.etc."xdg/autostart/icewine-manager.desktop" = lib.mkIf cfg.desktop.enable {
       source = lib.mkDefault ../session/manager.desktop;
     };
-    environment.etc."icewine/nixpkgs-last-modified".text = "${toString icewineNixpkgsLastModified}\n";
+    environment.etc."icewine/nixpkgs-last-modified".text = "${toString inputLastModified}\n";
     environment.sessionVariables = {
       ICEWINE_WIDGET_POLICY = builtins.toJSON cfg.widgets;
       ICEWINE_AUTHENTICATION_REQUIRED = if cfg.authenticationRequired then "true" else "false";

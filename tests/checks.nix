@@ -28,6 +28,13 @@ let
     steam = "flatpak";
     login.enable = true;
     shellExtras.enable = true;
+    shellExtras.flakeLock = builtins.toFile "test-flake.lock" (builtins.toJSON {
+      nodes = {
+        root = { };
+        nixpkgs.locked.lastModified = 12;
+        icewine.locked.lastModified = 34;
+      };
+    });
   }; }]; }).config;
   screenshotOnly = (desktopSystem.extendModules { modules = [{ services.icewine = { desktop.enable = true; steam = "none"; media.enable = false; }; }]; }).config;
   screenshotNone = (desktopSystem.extendModules { modules = [{ services.icewine = { desktop.enable = true; screenshot = false; media.enable = false; }; }]; }).config;
@@ -175,7 +182,8 @@ in {
   native = import ../packaging/arch/integration.nix { inherit pkgs; src = self; };
   terminal = import ./terminal.nix { inherit self nixpkgs; manager = icewineCli; };
   logic =
-    assert optIn.environment.etc."icewine/nixpkgs-last-modified".text == "${toString nixpkgs.lastModified}\n";
+    assert desktop.environment.etc."icewine/nixpkgs-last-modified".text == "${toString nixpkgs.lastModified}\n";
+    assert optIn.environment.etc."icewine/nixpkgs-last-modified".text == "34\n";
     pkgs.runCommand "icewine-logic-checks" {
     nativeBuildInputs = [ pkgs.nodejs pkgs.lua pkgs.util-linux (pkgs.python3.withPackages (python: [ python.vdf ])) ];
   } ''

@@ -96,6 +96,11 @@ in {
     shellExtras = {
       enable = lib.mkEnableOption "Starship/Fastfetch defaults and btop styling";
       git.enable = lib.mkEnableOption "Starship Git prompt modules" // { default = true; };
+      flakeLock = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = "Host flake.lock used for the Fastfetch Updated row.";
+      };
     };
     texteditor.enable = lib.mkEnableOption "Neovim with Icewine LazyVim configuration";
     screenshot = lib.mkOption {

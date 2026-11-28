@@ -134,7 +134,7 @@ def check_indexed_output(files, colours, git_enabled, nixpkgs):
     assert len(headings) == 3
     assert all(resolve(code) == (18, colours["highlight"]) for code in headings)
     assert len(commands) == (2 if nixpkgs else 1)
-    assert any(item["key"].endswith("Nixpkgs input") for item in commands) == nixpkgs
+    assert any(item["key"].endswith("Nixpkgs") for item in commands) == nixpkgs
     prompt = tomllib.loads(files["starship.toml"])
     # Stable role indices, not RGB equality, preserve past output across themes.
     for module, index in (("directory", 18), ("time", 19), ("cmd_duration", 19),
@@ -171,6 +171,7 @@ for git_enabled in (True, False):
     for nixpkgs in (True, False):
         env = dict(os.environ, ICEWINE_THEME_GIT_ENABLE=str(git_enabled).lower())
         env.pop("ICEWINE_NIXPKGS_LAST_MODIFIED", None)
+        env.pop("ICEWINE_FASTFETCH_UPDATED", None)
         if nixpkgs:
             env["ICEWINE_NIXPKGS_LAST_MODIFIED"] = "1790821943"
         with patch.dict(os.environ, env, clear=True):
@@ -198,6 +199,7 @@ with tempfile.TemporaryDirectory() as temporary:
                XDG_STATE_HOME=str(root / "state"), XDG_DATA_HOME=str(root / "data"),
                ICEWINE_THEME_ASSETS=str(assets), ICEWINE_GTK_ENABLE="false",
                ICEWINE_NIXPKGS_LAST_MODIFIED=str(now - 9 * 86400), ICEWINE_THEME_POLICY="",
+               ICEWINE_FASTFETCH_UPDATED="true",
                WAYLAND_DISPLAY="", HYPRLAND_INSTANCE_SIGNATURE="")
     result = subprocess.run([sys.executable, str(script), "apply"], env=env,
                             capture_output=True, text=True)
@@ -205,7 +207,7 @@ with tempfile.TemporaryDirectory() as temporary:
     current = (config / "icewine/current").resolve()
     report = json.loads((current / "fastfetch.jsonc").read_text())
     command = next(item["text"] for item in report["modules"]
-                   if isinstance(item, dict) and item.get("key", "").endswith("Nixpkgs input"))
+                   if isinstance(item, dict) and item.get("key", "").endswith("Updated"))
     env.update(PATH=str(fake_bin), TEST_METADATA=str(metadata), TEST_NOW=str(now))
     def age():
         result = subprocess.run(["/bin/sh", "-c", command], env=env, capture_output=True, text=True)
