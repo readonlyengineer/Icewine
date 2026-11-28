@@ -319,13 +319,18 @@ ShellRoot {
                 // Number/unused button area still uses workspace-only navigation.
                 show()
                 const buttons = descendants(workspaces, item => item.workspaceId !== undefined)
+                compare(buttons.map(button => button.workspaceId).join(","), "1,3")
                 const count = calls.length
                 const label = descendants(buttons[0], item => item.text === "1")[0]
                 mouseClick(label, label.width / 2, label.height / 2)
                 compare(Hyprland.activatedWorkspace, 1)
                 show()
-                mouseClick(buttons[2], buttons[2].width - 1, buttons[2].height / 2)
-                compare(Hyprland.activatedWorkspace, 5, "Empty workspace padding remains clickable")
+                primary.activeWorkspace = empty
+                tryCompare(workspaces, "activeId", 5)
+                const activeEmpty = descendants(workspaces, item => item.workspaceId === 5)[0]
+                mouseClick(activeEmpty, activeEmpty.width - 1, activeEmpty.height / 2)
+                compare(Hyprland.activatedWorkspace, 5, "Active empty workspace remains clickable")
+                primary.activeWorkspace = first
                 wait(1)
                 compare(calls.length, count, "Workspace-only clicks never select a window")
                 // The final real adapter boundary rejects stale and reused identities.
@@ -386,8 +391,10 @@ ShellRoot {
                 }
                 topbar.pressBar()
                 wait(200)
-                shown([1,3], 1)
+                shown([1], 1)
                 workspaceIconClicks(first, second, primary)
+                first.toplevels.values = [a]
+                second.toplevels.values = [b]
                 Hyprland.workspaces.values = [first, second, other]
                 topbar.pressBar()
                 wait(200)
@@ -415,11 +422,16 @@ ShellRoot {
                     wait(200)
                     shown(cycle === 2 ? [3] : [1,3], cycle === 0 ? 1 : 3)
                     const occupied = buttons().find(button => button.workspaceId === 3)
-                    second.toplevels.values = [b]
-                    tryCompare(occupied, "occupied", true)
+                    verify(occupied.occupied)
                     second.toplevels.values = []
-                    tryCompare(occupied, "occupied", false)
-                    mouseClick(occupied, occupied.width / 2, occupied.height / 2)
+                    if (cycle === 0)
+                        tryVerify(() => !buttons().some(button => button.workspaceId === 3))
+                    else
+                        tryCompare(occupied, "occupied", false)
+                    second.toplevels.values = [b]
+                    tryVerify(() => buttons().some(button => button.workspaceId === 3 && button.occupied))
+                    const clickable = buttons().find(button => button.workspaceId === 3)
+                    mouseClick(clickable, clickable.width / 2, clickable.height / 2)
                     compare(Hyprland.activatedWorkspace, 3, "Real workspace TapHandler activates after unlock")
                     Hyprland.activatedWorkspace = 0
                 }
@@ -436,6 +448,15 @@ ShellRoot {
                 shown([3], 3)
                 // Same-object active-workspace notifications remain reactive.
                 added.activeWorkspace = first; first.monitor = added
+                wait(200)
+                shown([1,3], 1)
+                const special = fixtureWorkspace.createObject(shell, {id: -99, monitor: added})
+                Hyprland.workspaces.values = [first, second, other, special]
+                shown([1,3], 1)
+                added.lastIpcObject = {specialWorkspace: {id: -99}}
+                wait(200)
+                shown([-99,1,3], 1)
+                added.lastIpcObject = {specialWorkspace: {id: 0}}
                 wait(200)
                 shown([1,3], 1)
                 topbar.dismiss(false)

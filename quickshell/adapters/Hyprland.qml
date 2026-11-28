@@ -145,8 +145,14 @@ QtObject {
     }
 
     function workspaceIdsForMonitor(monitor) {
+        if (!monitor) return []
+        const activeId = monitor.activeWorkspace?.id
+        const specialId = monitor.lastIpcObject?.specialWorkspace?.id
         return Hyprland.workspaces.values
-            .filter(workspace => workspace.monitor?.name === monitor?.name)
+            .filter(workspace => workspace.monitor?.name === monitor.name
+                && (workspace.id === activeId
+                    || (workspace.id < 0 && workspace.id === specialId)
+                    || workspace.toplevels.values.length > 0))
             .map(workspace => workspace.id)
             .sort((a, b) => a - b)
     }
