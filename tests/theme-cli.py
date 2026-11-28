@@ -215,9 +215,9 @@ with tempfile.TemporaryDirectory() as temporary:
         assert "Overdue" not in result.stdout and "Update" not in result.stdout
         return result.stdout
     metadata.write_text(str(now - 9 * 86400) + "\n")
-    assert age() == "9d old"
+    assert age() == "9d ago"
     metadata.write_text(str(now - 3 * 86400) + "\n")
-    assert age() == "3d old"  # No rerender; inherited timestamp still says nine days.
+    assert age() == "3d ago"  # No rerender; inherited timestamp still says nine days.
     assert (config / "icewine/current").resolve() == current
     for value in ("0", "invalid", "0008", " 123", "1+2", "99999999999999999999999999999999"):
         metadata.write_text(value + "\n")
