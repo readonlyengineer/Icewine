@@ -384,7 +384,7 @@ Scope {
                         shadowOpacity: 0.35
                         shadowBlur: 0.6
                         blurMax: 16
-                        shadowVerticalOffset: 4
+                        shadowVerticalOffset: 0
                     }
                 }
 
