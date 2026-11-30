@@ -230,6 +230,7 @@ Scope {
     KeyboardView {
         id: sharedKeyboard
         parent: root.keyboardHost
+        fullWidth: root.keyboardController?.fullWidth ?? false
         locked: true
         z: 100
         visible: root.locked && root.keyboardEnabled && parent !== null

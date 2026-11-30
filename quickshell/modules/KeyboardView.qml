@@ -8,6 +8,7 @@ import "KeyboardModel.js" as Model
 Rectangle {
     id: root
     readonly property Item firstControl: hideControl
+    property bool fullWidth: false
     property bool locked: false
     property bool busy: false
     property string error: ""
@@ -21,13 +22,14 @@ Rectangle {
     // Grow the whole keyboard up to 2x; retain scrollable 44-unit keys on small outputs.
     readonly property real sizeScale: Math.max(1, Math.min(2, ((parent?.width ?? 0) - 24) / 1040,
         (parent?.height ?? 0) * 0.55 / 344))
-    readonly property real pitch: Math.max(48 * sizeScale, (width - 12 * sizeScale) / 16)
+    readonly property real keyLayoutWidth: Math.max(0, Math.min(1040 * sizeScale, (parent?.width ?? 0) - 24))
+    readonly property real pitch: Math.max(48 * sizeScale, (keyLayoutWidth - 12 * sizeScale) / 16)
     readonly property real rowPitch: 48 * sizeScale
     readonly property real keyHeight: 44 * sizeScale
     signal activated(var action)
     signal hideRequested()
     objectName: "sharedKeyboard"
-    width: Math.max(0, Math.min(1040 * sizeScale, (parent?.width ?? 0) - 24))
+    width: fullWidth ? (parent?.width ?? 0) : keyLayoutWidth
     height: Math.max(0, Math.min(344 * sizeScale, (parent?.height ?? 0) * 0.55))
     radius: 12 * sizeScale
     color: Theme.Palette.alpha(Theme.Palette.backgroundDark, Math.max(0.9, Theme.Palette.keyboardOpacity))
@@ -126,6 +128,7 @@ Rectangle {
             DragHandler {
                 id: keyboardDrag
                 target: root
+                xAxis.enabled: !root.fullWidth
                 xAxis.minimum: 0; xAxis.maximum: Math.max(0, (root.parent?.width ?? 0) - root.width)
                 yAxis.minimum: 0; yAxis.maximum: Math.max(0, (root.parent?.height ?? 0) - root.height - 12)
                 onActiveChanged: if (active) root.cancelGesture(); else root.rememberPosition()

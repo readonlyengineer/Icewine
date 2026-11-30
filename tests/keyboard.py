@@ -89,15 +89,16 @@ ShellRoot {
     function geometry(locked) {
         session.lockRequested = locked
         session.keyboardHost = lockView
-        // Exercise the cap, normal desktop and overflow/scrolling ceilings.
-        for (const [width, height] of [[2560,1440], [1280,800], [320,240]]) {
+        // Exercise the cap, normal desktop, scrollable narrow output and portrait Deck.
+        for (const [width, height, fullWidth = false] of [[2560,1440], [1280,800], [320,240], [800,1280,true]]) {
             root.phase = (locked ? "lock" : "desktop") + " geometry " + width + "x" + height
+            owner.fullWidth = fullWidth
             win.width = width; win.height = height
             check.wait(30)
             owner.show()
             const panel = owner.view
             check.tryCompare(panel, "visible", true)
-            check.verify(panel.width <= width-24 && panel.height <= height*0.55+0.01, "output fit")
+            check.verify(panel.width <= (fullWidth ? width : width-24) && panel.height <= height*0.55+0.01, "output fit")
             const hide = find(panel, "keyboardHide")
             check.verify(!find(panel, "keyboardPin"), "no pin control")
             for (const control of [hide]) {
@@ -106,12 +107,24 @@ ShellRoot {
                 check.verify(point.y >= 0 && point.y+control.height <= panel.height, "header control height fits")
                 check.compare(control.height, panel.keyHeight)
             }
+            if (fullWidth) { panel.relativePosition = Qt.point(0.5, 1); panel.place() }
+            const oldY = panel.y
             check.mouseDrag(panel, panel.width/2, panel.keyHeight/2, -70, -60)
+            if (fullWidth) {
+                check.compare(panel.width, width, "Deck container fills the output")
+                check.compare(panel.x, 0, "diagonal drag leaves the Deck keyboard horizontally fixed")
+                check.verify(panel.y < oldY, "Deck keyboard still drags vertically")
+            }
             check.verify(panel.x >= 0 && panel.y >= 0 && panel.x+panel.width <= width+0.01
                 && panel.y+panel.height <= height+0.01, "drag stays bounded")
             for (const key of [Model.keys[0], Model.keys.find(key => key.text === " "), Model.keys[Model.keys.length - 1]]) {
                 panel.selected = key.index; panel.revealSelected()
                 const button = find(panel, "oskKey"+key.index), viewport = button.parent.parent
+                if (fullWidth) {
+                    check.compare(panel.pitch, 48, "Deck key pitch is preserved")
+                    check.verify(viewport.contentWidth <= viewport.width, "Deck keys fit without horizontal scrolling")
+                    check.compare(viewport.contentX, 0, "revealing Deck keys leaves the viewport horizontally fixed")
+                }
                 const point = button.mapToItem(viewport, 0, 0)
                 const visibleWidth = Math.min(viewport.width, point.x+button.width) - Math.max(0, point.x)
                 // A wide Space key can exceed a narrow viewport; its visible part remains tappable.
@@ -130,6 +143,7 @@ ShellRoot {
             check.compare(panel.selected, 1, "keyboard navigation survives scaling")
             check.mouseClick(hide); check.tryCompare(owner, "visible", false)
         }
+        owner.fullWidth = false
         win.width = 1280; win.height = 800
         session.lockRequested = false
         check.wait(30)

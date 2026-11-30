@@ -16,6 +16,7 @@ ShellRoot {
         id: keyboard
         compositor: hyprlandAdapter
         session: session
+        fullWidth: true
         controllerReady: deckOverlay.captured && deckOverlay.keyboardReady
         controllerError: deckOverlay.inputError
     }

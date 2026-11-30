@@ -21,6 +21,7 @@ Scope {
         desktopKeyboard.cancel()
         if (desktopVisible && (!shellHost || shellTarget?.host !== shellHost)) hide()
     }
+    property bool fullWidth: false
     property bool controllerReady: true
     property string controllerError: ""
     property string error: ""
@@ -156,6 +157,7 @@ Scope {
             id: desktopKeyboard
             parent: root.shellHost ?? desktopWindow.contentItem
             z: 100
+            fullWidth: root.fullWidth
             locked: root.shellHost !== null
             visible: root.desktopVisible
             busy: root.busy || root.error !== "" || !root.controllerReady
