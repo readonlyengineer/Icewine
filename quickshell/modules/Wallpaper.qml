@@ -27,7 +27,15 @@ Scope {
         }
     }
 
+    function diagnostics() {
+        return {
+            selectionAvailable: selectionAvailable,
+            panels: panels.instances.map(panel => panel.diagnostics())
+        }
+    }
+
     Variants {
+        id: panels
         model: Quickshell.screens
 
         PanelWindow {
@@ -52,7 +60,16 @@ Scope {
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
             mask: Region {}
 
+            function diagnostics() {
+                return {
+                    output: modelData.name,
+                    visible: visible,
+                    imageStatus: ["null", "ready", "loading", "error"][wallpaperImage.status]
+                }
+            }
+
             Image {
+                id: wallpaperImage
                 anchors.fill: parent
                 cache: false
                 source: root.sourceUrl

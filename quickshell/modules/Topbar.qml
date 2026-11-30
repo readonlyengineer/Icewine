@@ -497,6 +497,19 @@ Scope {
         onReleased: if (generation === root.widgetFocusGeneration) root.previewTabRequested(-1)
     }
 
+    function diagnostics() {
+        return {
+            behaviour: Config.Settings.barBehaviour,
+            location: Config.Settings.barLocation,
+            page: ui.page,
+            targetOutput: ui.screen,
+            engaged: widgetEngaged,
+            suppressed: ui.suppressed,
+            fullscreenOutputs: compositor.fullscreenScreens,
+            panels: panels.instances.map(panel => panel.diagnostics())
+        }
+    }
+
     Variants {
         id: panels
         model: Quickshell.screens
@@ -530,6 +543,17 @@ Scope {
                 id: pointerLeave
                 interval: 180
                 onTriggered: if (!panel.pointerInside && root.hoveredScreen === panel.screen.name) root.hoveredScreen = ""
+            }
+
+            function diagnostics() {
+                return {
+                    output: screen.name,
+                    windowVisible: barWindow.visible,
+                    barVisible: root.barVisible,
+                    exclusiveZone: barWindow.exclusiveZone,
+                    widgetShown: statusPopout.shown,
+                    layer: barWindow.WlrLayershell.layer === WlrLayer.Overlay ? "overlay" : "top"
+                }
             }
 
             // The bar owns its native edge and reservation; the widget overlay

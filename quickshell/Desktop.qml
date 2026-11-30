@@ -1,9 +1,28 @@
 import Quickshell
+import Quickshell.Io
 import qs.config as Config
 import "adapters" as Adapters
 import "modules" as Modules
 
 ShellRoot {
+    IpcHandler {
+        target: "diagnostics"
+
+        function capture(): string {
+            const snapshot = JSON.stringify({
+                outputs: Quickshell.screens.map(screen => ({
+                    name: screen.name, x: screen.x, y: screen.y,
+                    width: screen.width, height: screen.height, scale: screen.devicePixelRatio
+                })),
+                locked: session.locked,
+                topbar: topbar.diagnostics(),
+                wallpaper: wallpaperOwner.diagnostics()
+            })
+            console.info("Icewine diagnostics:", snapshot)
+            return snapshot
+        }
+    }
+
     Modules.ThemeService {}
     Modules.Wallpaper { id: wallpaperOwner }
 
