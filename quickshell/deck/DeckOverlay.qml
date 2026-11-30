@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -376,6 +377,15 @@ Scope {
                     color: Theme.Palette.alpha(Theme.Palette.backgroundDark, 0.9)
                     border.width: 1
                     border.color: Theme.Palette.alpha(Theme.Palette.border, 0.3)
+                    layer.enabled: visible
+                    layer.effect: MultiEffect {
+                        shadowEnabled: true
+                        shadowColor: "#000000"
+                        shadowOpacity: 0.35
+                        shadowBlur: 0.6
+                        blurMax: 16
+                        shadowVerticalOffset: 4
+                    }
                 }
 
                 Rectangle {
